@@ -1,0 +1,252 @@
+"""End-to-end API tests for LocalMeetRecorder backend."""
+
+from pathlib import Path
+
+from app.config import Settings
+from app.main import create_app
+from app.utils.file_utils import WEBM_EBML_MAGIC
+from fastapi.testclient import TestClient
+
+SAMPLE_CHUNK_1 = WEBM_EBML_MAGIC + b"\x42\x86\x81\x01" + b"audio-chunk-one-" * 16
+SAMPLE_CHUNK_2 = b"audio-chunk-two-" * 20
+
+
+def test_health_endpoint(client: TestClient, temp_settings: Settings):
+    resp = client.get("/health")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["status"] == "healthy"
+    assert data["database_connected"] is True
+    assert data["storage_dir"] == str(temp_settings.storage_dir)
+
+
+def test_full_recording_lifecycle_and_streaming(
+    client: TestClient, temp_settings: Settings
+):
+    # 1. Start session
+    start_resp = client.post(
+        "/api/recordings/start",
+        json={
+            "meeting_title": "Python Lead Interview",
+            "platform": "google_meet",
+            "audio_format": "webm",
+            "audio_mode": "combined",
+        },
+    )
+    assert start_resp.status_code == 201
+    start_data = start_resp.json()
+    rec_id = start_data["recording_id"]
+    token = start_data["recording_token"]
+    assert rec_id.startswith("rec_")
+    assert token
+
+    headers_1 = {
+        "Content-Type": "application/octet-stream",
+        "X-Chunk-Sequence": "1",
+        "X-Recording-Token": token,
+    }
+    chunk_resp_1 = client.post(
+        f"/api/recordings/{rec_id}/chunks", headers=headers_1, content=SAMPLE_CHUNK_1
+    )
+    assert chunk_resp_1.status_code == 200
+    assert chunk_resp_1.json()["duplicate"] is False
+
+    # 2. Duplicate chunk should be idempotent
+    dup_resp = client.post(
+        f"/api/recordings/{rec_id}/chunks", headers=headers_1, content=SAMPLE_CHUNK_1
+    )
+    assert dup_resp.status_code == 200
+    assert dup_resp.json()["duplicate"] is True
+
+    # 3. Pause & Resume
+    pause_resp = client.post(
+        f"/api/recordings/{rec_id}/pause", headers={"X-Recording-Token": token}
+    )
+    assert pause_resp.status_code == 200
+    assert pause_resp.json()["status"] == "paused"
+
+    resume_resp = client.post(
+        f"/api/recordings/{rec_id}/resume", headers={"X-Recording-Token": token}
+    )
+    assert resume_resp.status_code == 200
+    assert resume_resp.json()["status"] == "recording"
+
+    # 4. Upload second chunk
+    chunk_resp_2 = client.post(
+        f"/api/recordings/{rec_id}/chunks",
+        headers={
+            "Content-Type": "application/octet-stream",
+            "X-Chunk-Sequence": "2",
+            "X-Recording-Token": token,
+        },
+        content=SAMPLE_CHUNK_2,
+    )
+    assert chunk_resp_2.status_code == 200
+
+    # 5. Stop & Finalize
+    stop_resp = client.post(
+        f"/api/recordings/{rec_id}/stop",
+        headers={"X-Recording-Token": token},
+        json={"duration_seconds": 125},
+    )
+    assert stop_resp.status_code == 200
+    stop_data = stop_resp.json()
+    assert stop_data["status"] == "completed"
+    assert stop_data["duration_seconds"] == 125
+    assert stop_data["file_size_bytes"] == len(SAMPLE_CHUNK_1) + len(SAMPLE_CHUNK_2)
+    assert stop_data["webm_header_valid"] is True
+
+    # Temporary chunks removed after finalization
+    assert not (temp_settings.temp_dir / rec_id).exists()
+
+    # 6. List & search recordings
+    list_resp = client.get("/api/recordings", params={"search": "Python Lead"})
+    assert list_resp.status_code == 200
+    listing = list_resp.json()
+    assert len(listing["recordings"]) == 1
+    assert listing["summary"]["total_recordings"] == 1
+    assert listing["summary"]["total_duration_seconds"] == 125
+
+    # 7. Stream audio (full + Range 206)
+    audio_resp = client.get(f"/api/recordings/{rec_id}/audio")
+    assert audio_resp.status_code == 200
+    assert audio_resp.content == SAMPLE_CHUNK_1 + SAMPLE_CHUNK_2
+
+    range_resp = client.get(
+        f"/api/recordings/{rec_id}/audio", headers={"Range": "bytes=0-15"}
+    )
+    assert range_resp.status_code == 206
+    assert range_resp.content == (SAMPLE_CHUNK_1 + SAMPLE_CHUNK_2)[:16]
+    assert range_resp.headers["content-range"].startswith("bytes 0-15/")
+
+    # 8. Download
+    dl_resp = client.get(f"/api/recordings/{rec_id}/download")
+    assert dl_resp.status_code == 200
+    assert "attachment" in dl_resp.headers["content-disposition"]
+
+    # 9. Rename
+    rename_resp = client.patch(
+        f"/api/recordings/{rec_id}",
+        json={"meeting_title": "Senior Backend Interview"},
+    )
+    assert rename_resp.status_code == 200
+    assert rename_resp.json()["meeting_title"] == "Senior Backend Interview"
+
+    # 10. Storage usage & backup
+    storage_resp = client.get("/api/storage/usage")
+    assert storage_resp.status_code == 200
+    assert storage_resp.json()["total_recordings"] == 1
+    assert storage_resp.json()["recordings_bytes"] == len(SAMPLE_CHUNK_1) + len(
+        SAMPLE_CHUNK_2
+    )
+
+    backup_resp = client.post("/api/storage/backup")
+    assert backup_resp.status_code == 200
+    assert Path(backup_resp.json()["backup_file"]).exists()
+
+    # 11. Delete
+    del_resp = client.delete(f"/api/recordings/{rec_id}")
+    assert del_resp.status_code == 200
+    assert client.get(f"/api/recordings/{rec_id}").status_code == 404
+
+
+def test_security_token_and_origin_enforcement(client: TestClient):
+    start_resp = client.post(
+        "/api/recordings/start",
+        json={"meeting_title": "Security Check", "platform": "microsoft_teams"},
+    )
+    rec_id = start_resp.json()["recording_id"]
+
+    # Wrong token rejected
+    bad_chunk = client.post(
+        f"/api/recordings/{rec_id}/chunks",
+        headers={
+            "X-Chunk-Sequence": "1",
+            "X-Recording-Token": "wrong-token",
+        },
+        content=SAMPLE_CHUNK_1,
+    )
+    assert bad_chunk.status_code == 401
+
+    # Arbitrary website origin blocked
+    evil_req = client.post(
+        "/api/recordings/start",
+        headers={"Origin": "https://evil-site.example"},
+        json={"meeting_title": "Blocked"},
+    )
+    assert evil_req.status_code == 403
+
+    # Valid Chrome extension origin allowed
+    ext_req = client.post(
+        "/api/recordings/start",
+        headers={"Origin": "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+        json={"meeting_title": "Extension Allowed"},
+    )
+    assert ext_req.status_code == 201
+
+
+def test_chunk_size_limit_and_empty_stop_rejected(
+    client: TestClient, temp_settings: Settings
+):
+    start_resp = client.post(
+        "/api/recordings/start",
+        json={"meeting_title": "Limit Test", "platform": "google_meet"},
+    )
+    rec_id = start_resp.json()["recording_id"]
+    token = start_resp.json()["recording_token"]
+
+    oversized = b"x" * (temp_settings.max_chunk_bytes + 1)
+    chunk_resp = client.post(
+        f"/api/recordings/{rec_id}/chunks",
+        headers={"X-Chunk-Sequence": "1", "X-Recording-Token": token},
+        content=oversized,
+    )
+    assert chunk_resp.status_code == 400
+
+    stop_resp = client.post(
+        f"/api/recordings/{rec_id}/stop",
+        headers={"X-Recording-Token": token},
+    )
+    assert stop_resp.status_code == 400
+
+
+def test_interrupted_session_recovery_across_backend_restart(tmp_path: Path):
+    settings = Settings(
+        storage_dir=tmp_path / "MeetingRecordings",
+        min_free_space_bytes=1024,
+    )
+    app1 = create_app(settings)
+    with TestClient(app1) as c1:
+        start = c1.post(
+            "/api/recordings/start",
+            json={"meeting_title": "Crash Recovery Call", "platform": "google_meet"},
+        ).json()
+        rec_id = start["recording_id"]
+        token = start["recording_token"]
+        c1.post(
+            f"/api/recordings/{rec_id}/chunks",
+            headers={"X-Chunk-Sequence": "1", "X-Recording-Token": token},
+            content=SAMPLE_CHUNK_1,
+        )
+
+    # Simulate backend restart
+    app2 = create_app(settings)
+    with TestClient(app2) as c2:
+        # Either continue uploading after restart...
+        cont = c2.post(
+            f"/api/recordings/{rec_id}/chunks",
+            headers={"X-Chunk-Sequence": "2", "X-Recording-Token": token},
+            content=SAMPLE_CHUNK_2,
+        )
+        assert cont.status_code == 200
+
+        # ...or recover from dashboard without token
+        rec_resp = c2.post(
+            f"/api/recordings/{rec_id}/recover",
+            json={"duration_seconds": 30},
+        )
+        assert rec_resp.status_code == 200
+        assert rec_resp.json()["status"] == "completed"
+        assert rec_resp.json()["file_size_bytes"] == len(SAMPLE_CHUNK_1) + len(
+            SAMPLE_CHUNK_2
+        )

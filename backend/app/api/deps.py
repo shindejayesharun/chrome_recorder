@@ -1,0 +1,29 @@
+"""Dependency providers for FastAPI routes."""
+
+from fastapi import Request
+
+from app.config import Settings
+from app.database.connection import DatabaseManager
+from app.services.chunk_service import ChunkService
+from app.services.recording_service import RecordingService
+from app.services.storage_service import StorageService
+
+
+def get_settings_dep(request: Request) -> Settings:
+    return request.app.state.settings
+
+
+def get_db_dep(request: Request) -> DatabaseManager:
+    return request.app.state.db
+
+
+def get_storage_service(request: Request) -> StorageService:
+    return request.app.state.storage_service
+
+
+def get_chunk_service(request: Request) -> ChunkService:
+    return request.app.state.chunk_service
+
+
+def get_recording_service(request: Request) -> RecordingService:
+    return request.app.state.recording_service

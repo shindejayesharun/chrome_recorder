@@ -1,0 +1,72 @@
+const API_BASE =
+  import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
+
+async function requestJson(path, options = {}) {
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers: {
+      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...(options.headers || {}),
+    },
+  });
+
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.detail || `Request failed with status ${response.status}`);
+  }
+  return response.json();
+}
+
+export function fetchHealth() {
+  return requestJson("/health");
+}
+
+export function fetchRecordings(filters = {}) {
+  const params = new URLSearchParams();
+  if (filters.search) params.set("search", filters.search);
+  if (filters.platform && filters.platform !== "all") {
+    params.set("platform", filters.platform);
+  }
+  if (filters.dateFrom) params.set("date_from", filters.dateFrom);
+  if (filters.dateTo) params.set("date_to", filters.dateTo);
+  if (filters.sort) params.set("sort", filters.sort);
+
+  const query = params.toString();
+  return requestJson(`/api/recordings${query ? `?${query}` : ""}`);
+}
+
+export function fetchStorageUsage() {
+  return requestJson("/api/storage/usage");
+}
+
+export function renameRecording(recordingId, meetingTitle) {
+  return requestJson(`/api/recordings/${encodeURIComponent(recordingId)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ meeting_title: meetingTitle }),
+  });
+}
+
+export function deleteRecording(recordingId) {
+  return requestJson(`/api/recordings/${encodeURIComponent(recordingId)}`, {
+    method: "DELETE",
+  });
+}
+
+export function recoverRecording(recordingId) {
+  return requestJson(
+    `/api/recordings/${encodeURIComponent(recordingId)}/recover`,
+    { method: "POST" }
+  );
+}
+
+export function createDatabaseBackup() {
+  return requestJson("/api/storage/backup", { method: "POST" });
+}
+
+export function getAudioStreamUrl(recordingId) {
+  return `${API_BASE}/api/recordings/${encodeURIComponent(recordingId)}/audio`;
+}
+
+export function getDownloadUrl(recordingId) {
+  return `${API_BASE}/api/recordings/${encodeURIComponent(recordingId)}/download`;
+}

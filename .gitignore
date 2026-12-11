@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+env/
+.coverage
+htmlcov/
+
+# Node / Dashboard
+node_modules/
+dashboard/node_modules/
+dashboard/dist/
+dashboard/.vite/
+npm-debug.log*
+
+# Local runtime & recordings (NEVER commit personal audio or DBs)
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.webm
+*.wav
+*.ogg
+*.log
+.env
+.env.local
+MeetingRecordings/
+recordings/
+temp/
+backups/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+scripts/.pids.json

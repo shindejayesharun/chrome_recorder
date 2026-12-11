@@ -1,4 +1,4 @@
-# ChromeRecorder
+# LocalMeetRecorder (ChromeRecorder)
 ## Project Requirements, Architecture & Development Roadmap
 
 **Project Type:** Personal Chrome Meeting Recorder  
@@ -212,13 +212,16 @@ Storage: Local Windows Disk
 - Hidden document for audio processing.
 - Hosts recording-related media APIs.
 
+**permissions.html / permissions.js**
+- Dedicated extension helper page opened when microphone permission is not yet granted (since Chrome MV3 offscreen documents cannot show interactive `getUserMedia` permission prompts).
+
 **offscreen.js**
 - Capture meeting audio.
 - Capture microphone audio.
-- Mix audio sources.
+- Mix audio sources (route meeting audio to `audioContext.destination` so playback remains audible, and mix meeting + microphone into a `MediaStreamAudioDestinationNode` for recording without mic echo).
 - Initialize MediaRecorder.
 - Generate audio chunks.
-- Send chunks to FastAPI.
+- Send chunks to FastAPI with retry/buffering.
 - Finalize recording.
 
 **popup.html / popup.js**
@@ -341,13 +344,15 @@ http://127.0.0.1:8000
 | POST | /api/recordings/{id}/stop | Finalize recording |
 | POST | /api/recordings/{id}/pause | Pause session |
 | POST | /api/recordings/{id}/resume | Resume session |
-| GET | /api/recordings | Get recording history |
+| POST | /api/recordings/{id}/recover | Recover/finalize interrupted session |
+| GET | /api/recordings | Get recording history (search, filter, sort) |
 | GET | /api/recordings/{id} | Get recording details |
-| GET | /api/recordings/{id}/audio | Stream audio |
+| GET | /api/recordings/{id}/audio | Stream audio (supports HTTP Range requests) |
 | GET | /api/recordings/{id}/download | Download recording |
 | PATCH | /api/recordings/{id} | Rename recording |
 | DELETE | /api/recordings/{id} | Delete recording |
-| GET | /api/storage/usage | Get disk usage |
+| GET | /api/storage/usage | Get disk usage and low-space warning |
+| POST | /api/storage/backup | Create SQLite database backup |
 
 ### Example: Start Recording
 
@@ -369,6 +374,7 @@ Response:
 ```json
 {
   "recording_id": "rec_001",
+  "recording_token": "locally-generated-session-token",
   "status": "recording",
   "message": "Recording session started"
 }
@@ -403,6 +409,20 @@ Response:
 
 POST /api/recordings/rec_001/stop
 
+Request headers:
+
+```text
+X-Recording-Token: session-token
+```
+
+Request (optional JSON body):
+
+```json
+{
+  "duration_seconds": 1825
+}
+```
+
 Response:
 
 ```json
@@ -410,6 +430,8 @@ Response:
   "recording_id": "rec_001",
   "status": "completed",
   "file_name": "rec_001.webm",
+  "duration_seconds": 1825,
+  "file_size_bytes": 12456789,
   "message": "Recording finalized successfully"
 }
 ```
@@ -440,6 +462,7 @@ Table: recordings
 | duration_seconds | INTEGER | Duration |
 | file_size_bytes | INTEGER | File size |
 | status | TEXT | Recording status |
+| session_token_hash | TEXT | SHA-256 hash of session token |
 | created_at | DATETIME | Creation timestamp |
 | completed_at | DATETIME | Completion timestamp |
 
@@ -466,7 +489,7 @@ After successful finalization, temporary chunk files can be removed.
 
 Default storage directory:
 
-D:\MeetingRecordings
+`D:\MeetingRecordings` when a `D:` drive is present, or `%USERPROFILE%\MeetingRecordings` otherwise (configurable via `LOCALMEETRECORDER_STORAGE_DIR`).
 
 Recommended directory structure:
 
@@ -582,8 +605,11 @@ LocalMeetRecorder/
 │   ├── popup.js
 │   ├── offscreen.html
 │   ├── offscreen.js
+│   ├── permissions.html
+│   ├── permissions.js
 │   ├── recorder.js
-│   └── styles.css
+│   ├── styles.css
+│   └── icons/
 │
 ├── backend/
 │   ├── app/

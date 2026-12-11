@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LocalMeetRecorder</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="popup-body">
+  <div class="popup-card">
+    <header class="popup-header">
+      <div class="brand-row">
+        <span class="brand-dot" id="statusDot"></span>
+        <h1>LocalMeetRecorder</h1>
+      </div>
+      <span class="badge" id="statusBadge">Ready</span>
+    </header>
+
+    <section class="info-grid">
+      <div class="info-row">
+        <span class="label">Meeting Platform</span>
+        <span class="value" id="platformValue">Detecting...</span>
+      </div>
+      <div class="info-row">
+        <span class="label">Microphone</span>
+        <div class="value-inline">
+          <span class="value" id="micValue">Checking...</span>
+          <button id="grantMicBtn" class="link-btn hidden" type="button">Grant</button>
+        </div>
+      </div>
+      <div class="info-row">
+        <span class="label">Storage Backend</span>
+        <span class="value" id="backendValue">Checking...</span>
+      </div>
+    </section>
+
+    <section class="field-group">
+      <label for="meetingTitleInput">Meeting Title</label>
+      <input
+        id="meetingTitleInput"
+        type="text"
+        maxlength="200"
+        placeholder="e.g. Python Lead Interview"
+      />
+    </section>
+
+    <div id="alertBox" class="alert hidden" role="alert"></div>
+
+    <section class="controls">
+      <button id="startBtn" class="btn btn-primary" type="button">START RECORDING</button>
+      <div class="secondary-controls">
+        <button id="pauseBtn" class="btn btn-secondary" type="button" disabled>PAUSE</button>
+        <button id="stopBtn" class="btn btn-danger" type="button" disabled>STOP RECORDING</button>
+      </div>
+    </section>
+
+    <section class="timer-section">
+      <div class="timer-row">
+        <span>Recording Duration</span>
+        <strong id="durationValue" class="mono">00:00:00</strong>
+      </div>
+      <div class="meta-row">
+        <span id="chunkStats">Chunks uploaded: 0</span>
+        <span>Storage: Local Windows Disk</span>
+      </div>
+    </section>
+
+    <footer class="popup-footer">
+      <button id="dashboardBtn" class="btn btn-outline" type="button">
+        Open Recording Dashboard
+      </button>
+    </footer>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>LocalMeetRecorder Microphone Permission</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="page-body">
+  <div class="permission-card">
+    <h1 style="margin: 0; font-size: 20px;">Microphone Permission Setup</h1>
+    <p style="margin: 0; color: #cbd5e1; font-size: 14px; line-height: 1.5;">
+      Chrome requires microphone permission to be granted from a visible extension page
+      before the background recorder can capture your voice alongside meeting tab audio.
+    </p>
+    <div id="permStatus" class="alert warning">Waiting for microphone permission...</div>
+    <button id="requestPermBtn" class="btn btn-primary" type="button">
+      Allow Microphone Access
+    </button>
+  </div>
+  <script src="permissions.js"></script>
+</body>
+</html>

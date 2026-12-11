@@ -1,0 +1,234 @@
+const DEFAULT_STATE = {
+  status: "idle",
+  recordingId: null,
+  meetingTitle: "",
+  platform: "other",
+  durationSeconds: 0,
+  chunksUploaded: 0,
+  pendingChunks: 0,
+  lastError: null,
+};
+
+let creatingOffscreenPromise = null;
+
+function detectPlatformFromUrl(url) {
+  if (!url) return "other";
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    if (host.includes("meet.google.com")) return "google_meet";
+    if (host.includes("teams.microsoft.com") || host.includes("teams.live.com")) {
+      return "microsoft_teams";
+    }
+    if (host.includes("zoom.us")) return "zoom_web";
+    return "other";
+  } catch {
+    return "other";
+  }
+}
+
+function isCapturableUrl(url) {
+  if (!url) return false;
+  return url.startsWith("http://") || url.startsWith("https://");
+}
+
+async function getSavedState() {
+  const stored = await chrome.storage.session.get("recorderState");
+  return { ...DEFAULT_STATE, ...(stored.recorderState || {}) };
+}
+
+async function saveState(patch) {
+  const current = await getSavedState();
+  const next = { ...current, ...patch };
+  await chrome.storage.session.set({ recorderState: next });
+  updateBadge(next.status);
+  return next;
+}
+
+function updateBadge(status) {
+  if (status === "recording") {
+    chrome.action.setBadgeText({ text: "REC" });
+    chrome.action.setBadgeBackgroundColor({ color: "#dc2626" });
+  } else if (status === "paused") {
+    chrome.action.setBadgeText({ text: "PAU" });
+    chrome.action.setBadgeBackgroundColor({ color: "#d97706" });
+  } else {
+    chrome.action.setBadgeText({ text: "" });
+  }
+}
+
+async function ensureOffscreenDocument() {
+  const offscreenUrl = chrome.runtime.getURL("offscreen.html");
+  if (chrome.runtime.getContexts) {
+    const existing = await chrome.runtime.getContexts({
+      contextTypes: ["OFFSCREEN_DOCUMENT"],
+      documentUrls: [offscreenUrl],
+    });
+    if (existing.length > 0) return;
+  }
+
+  if (creatingOffscreenPromise) {
+    await creatingOffscreenPromise;
+    return;
+  }
+
+  creatingOffscreenPromise = chrome.offscreen.createDocument({
+    url: "offscreen.html",
+    reasons: ["USER_MEDIA", "AUDIO_PLAYBACK"],
+    justification:
+      "Capture meeting tab audio and microphone audio, mix them via Web Audio API, and upload WebM chunks locally.",
+  });
+
+  try {
+    await creatingOffscreenPromise;
+  } finally {
+    creatingOffscreenPromise = null;
+  }
+}
+
+async function sendToOffscreen(type, payload = {}) {
+  await ensureOffscreenDocument();
+  return chrome.runtime.sendMessage({
+    target: "offscreen",
+    type,
+    payload,
+  });
+}
+
+chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (!message) return false;
+
+  if (message.target === "background") {
+    if (message.type === "RECORDER_STATE") {
+      saveState({ ...message.payload, lastError: null });
+      return false;
+    }
+    if (message.type === "RECORDER_ERROR") {
+      saveState({ lastError: message.payload.message });
+      return false;
+    }
+  }
+
+  (async () => {
+    try {
+      switch (message.type) {
+        case "GET_POPUP_CONTEXT": {
+          const [activeTab] = await chrome.tabs.query({
+            active: true,
+            currentWindow: true,
+          });
+          const state = await getSavedState();
+          const platform = detectPlatformFromUrl(activeTab?.url);
+          sendResponse({
+            ok: true,
+            state,
+            activeTab: activeTab
+              ? {
+                  id: activeTab.id,
+                  title: activeTab.title || "Meeting Recording",
+                  url: activeTab.url || "",
+                  platform,
+                  capturable: isCapturableUrl(activeTab.url),
+                }
+              : null,
+          });
+          break;
+        }
+
+        case "START_RECORDING": {
+          const [activeTab] = await chrome.tabs.query({
+            active: true,
+            currentWindow: true,
+          });
+          if (!activeTab || !isCapturableUrl(activeTab.url)) {
+            throw new Error(
+              "Open a Google Meet, Microsoft Teams Web, or web meeting tab before recording."
+            );
+          }
+
+          const platform = detectPlatformFromUrl(activeTab.url);
+          const meetingTitle =
+            (message.payload?.meetingTitle || activeTab.title || "Meeting Recording").trim();
+
+          const streamId = await chrome.tabCapture.getMediaStreamId({
+            targetTabId: activeTab.id,
+          });
+
+          const resp = await sendToOffscreen("OFFSCREEN_START", {
+            streamId,
+            meetingTitle,
+            platform,
+          });
+
+          if (!resp || !resp.ok) {
+            throw new Error(resp?.error || "Failed to start recording.");
+          }
+
+          const next = await saveState({
+            status: "recording",
+            recordingId: resp.result.recording_id,
+            meetingTitle,
+            platform,
+            durationSeconds: 0,
+            chunksUploaded: 0,
+            pendingChunks: 0,
+            lastError: null,
+          });
+          sendResponse({ ok: true, state: next });
+          break;
+        }
+
+        case "PAUSE_RECORDING": {
+          const resp = await sendToOffscreen("OFFSCREEN_PAUSE");
+          if (!resp || !resp.ok) throw new Error(resp?.error || "Pause failed.");
+          const next = await saveState({ status: "paused" });
+          sendResponse({ ok: true, state: next });
+          break;
+        }
+
+        case "RESUME_RECORDING": {
+          const resp = await sendToOffscreen("OFFSCREEN_RESUME");
+          if (!resp || !resp.ok) throw new Error(resp?.error || "Resume failed.");
+          const next = await saveState({ status: "recording" });
+          sendResponse({ ok: true, state: next });
+          break;
+        }
+
+        case "STOP_RECORDING": {
+          await saveState({ status: "stopping" });
+          const resp = await sendToOffscreen("OFFSCREEN_STOP");
+          if (!resp || !resp.ok) throw new Error(resp?.error || "Stop failed.");
+
+          const finalState = await saveState({
+            ...DEFAULT_STATE,
+          });
+
+          chrome.notifications.create({
+            type: "basic",
+            iconUrl: "icons/icon128.png",
+            title: "LocalMeetRecorder",
+            message: `Saved ${resp.result.file_name} (${resp.result.duration_seconds}s) to local storage.`,
+          });
+
+          sendResponse({ ok: true, state: finalState, result: resp.result });
+          break;
+        }
+
+        case "OPEN_PERMISSIONS_PAGE": {
+          await chrome.tabs.create({
+            url: chrome.runtime.getURL("permissions.html"),
+          });
+          sendResponse({ ok: true });
+          break;
+        }
+
+        default:
+          sendResponse({ ok: false, error: "Unsupported message type." });
+      }
+    } catch (err) {
+      await saveState({ status: "idle", lastError: err.message });
+      sendResponse({ ok: false, error: err.message });
+    }
+  })();
+
+  return true;
+});

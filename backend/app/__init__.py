@@ -1,0 +1,1 @@
+"""LocalMeetRecorder FastAPI backend package."""
