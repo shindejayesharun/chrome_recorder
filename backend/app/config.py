@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     min_free_space_bytes: int = 200 * 1024 * 1024  # 200 MB
     low_disk_warning_bytes: int = 2 * 1024 * 1024 * 1024  # 2 GB
     log_level: str = "INFO"
+    whisper_model: str = "tiny.en"
+    whisper_device: str = "cpu"
+    whisper_compute_type: str = "int8"
 
     allowed_origins: list[str] = [
         "http://127.0.0.1:5173",

@@ -44,3 +44,16 @@ export const PLATFORM_LABELS = {
   zoom_web: "Zoom Web",
   other: "Web Tab",
 };
+
+export const AUDIO_MODE_LABELS = {
+  both: "Both (Separate + Combined)",
+  combined: "Combined",
+  interviewer_only: "Only Interviewer",
+  me_only: "Only Me",
+};
+
+export const TRACK_LABELS = {
+  combined: "Combined",
+  interviewer: "Interviewer",
+  me: "Me",
+};

@@ -1,4 +1,4 @@
-"""Chunk upload, deduplication, and temporary storage management."""
+"""Chunk upload, deduplication, and temporary storage management per audio track."""
 
 import logging
 import os
@@ -11,13 +11,13 @@ from app.database.connection import DatabaseManager
 from app.database.models import ChunkUploadResponse
 from app.services.storage_service import StorageService
 from app.utils.file_utils import safe_resolve_within
-from app.utils.validation import ValidationError, validate_recording_id
+from app.utils.validation import ValidationError, validate_recording_id, validate_track_type
 
 logger = logging.getLogger(__name__)
 
 
 class ChunkService:
-    """Handles incremental audio chunk persistence and deduplication."""
+    """Handles incremental multi-track audio chunk persistence and deduplication."""
 
     def __init__(
         self,
@@ -35,14 +35,21 @@ class ChunkService:
             self.settings.temp_dir, self.settings.temp_dir / recording_id
         )
 
+    def get_track_temp_dir(self, recording_id: str, track: str) -> Path:
+        rec_temp = self.get_recording_temp_dir(recording_id)
+        normalized_track = validate_track_type(track)
+        return safe_resolve_within(rec_temp, rec_temp / normalized_track)
+
     async def save_chunk(
         self,
         recording_id: str,
         sequence_number: int,
         payload: bytes,
-    ) -> ChunkUploadResponse:
-        """Persist an uploaded audio chunk idempotently."""
+        track: str = "combined",
+    ) -> tuple[ChunkUploadResponse, Path]:
+        """Persist an uploaded audio chunk idempotently for a specific track."""
         validate_recording_id(recording_id)
+        normalized_track = validate_track_type(track)
         if sequence_number < 1:
             raise ValidationError("X-Chunk-Sequence must be >= 1.")
         if not payload:
@@ -71,34 +78,39 @@ class ChunkService:
                 """
                 SELECT file_path, size_bytes
                 FROM recording_chunks
-                WHERE recording_id = ? AND sequence_number = ?;
+                WHERE recording_id = ? AND track = ? AND sequence_number = ?;
                 """,
-                (recording_id, sequence_number),
+                (recording_id, normalized_track, sequence_number),
             )
             existing = await dup_cursor.fetchone()
             if existing is not None:
                 existing_path = Path(existing["file_path"])
                 if existing_path.exists():
                     logger.info(
-                        "Duplicate chunk ignored: recording_id=%s seq=%d",
+                        "Duplicate chunk ignored: recording_id=%s track=%s seq=%d",
                         recording_id,
+                        normalized_track,
                         sequence_number,
                     )
-                    return ChunkUploadResponse(
-                        success=True,
-                        recording_id=recording_id,
-                        chunk_sequence=sequence_number,
-                        size_bytes=int(existing["size_bytes"]),
-                        duplicate=True,
+                    return (
+                        ChunkUploadResponse(
+                            success=True,
+                            recording_id=recording_id,
+                            track=normalized_track,
+                            chunk_sequence=sequence_number,
+                            size_bytes=int(existing["size_bytes"]),
+                            duplicate=True,
+                        ),
+                        existing_path,
                     )
 
-            temp_dir = self.get_recording_temp_dir(recording_id)
-            temp_dir.mkdir(parents=True, exist_ok=True)
+            track_dir = self.get_track_temp_dir(recording_id, normalized_track)
+            track_dir.mkdir(parents=True, exist_ok=True)
             chunk_path = safe_resolve_within(
-                temp_dir, temp_dir / f"chunk_{sequence_number:06d}.webm"
+                track_dir, track_dir / f"chunk_{sequence_number:06d}.webm"
             )
             part_path = safe_resolve_within(
-                temp_dir, temp_dir / f"chunk_{sequence_number:06d}.webm.part"
+                track_dir, track_dir / f"chunk_{sequence_number:06d}.webm.part"
             )
 
             with part_path.open("wb") as handle:
@@ -114,11 +126,12 @@ class ChunkService:
                 await conn.execute(
                     """
                     INSERT INTO recording_chunks (
-                        recording_id, sequence_number, file_path, size_bytes, uploaded_at
-                    ) VALUES (?, ?, ?, ?, ?);
+                        recording_id, track, sequence_number, file_path, size_bytes, uploaded_at
+                    ) VALUES (?, ?, ?, ?, ?, ?);
                     """,
                     (
                         recording_id,
+                        normalized_track,
                         sequence_number,
                         str(chunk_path),
                         size_bytes,
@@ -130,13 +143,14 @@ class ChunkService:
                     """
                     UPDATE recording_chunks
                     SET file_path = ?, size_bytes = ?, uploaded_at = ?
-                    WHERE recording_id = ? AND sequence_number = ?;
+                    WHERE recording_id = ? AND track = ? AND sequence_number = ?;
                     """,
                     (
                         str(chunk_path),
                         size_bytes,
                         uploaded_at,
                         recording_id,
+                        normalized_track,
                         sequence_number,
                     ),
                 )
@@ -156,17 +170,22 @@ class ChunkService:
             await conn.commit()
 
         logger.info(
-            "Stored chunk: recording_id=%s seq=%d size_bytes=%d",
+            "Stored chunk: recording_id=%s track=%s seq=%d size_bytes=%d",
             recording_id,
+            normalized_track,
             sequence_number,
             size_bytes,
         )
-        return ChunkUploadResponse(
-            success=True,
-            recording_id=recording_id,
-            chunk_sequence=sequence_number,
-            size_bytes=size_bytes,
-            duplicate=False,
+        return (
+            ChunkUploadResponse(
+                success=True,
+                recording_id=recording_id,
+                track=normalized_track,
+                chunk_sequence=sequence_number,
+                size_bytes=size_bytes,
+                duplicate=False,
+            ),
+            chunk_path,
         )
 
     def cleanup_temp_chunks(self, recording_id: str) -> None:

@@ -44,6 +44,33 @@
       />
     </section>
 
+    <section class="field-group">
+      <label for="audioModeSelect">Audio Capture Mode</label>
+      <select id="audioModeSelect">
+        <option value="both">Both (Interviewer + Me — Separate Files)</option>
+        <option value="interviewer_only">Only Interviewer (Tab Audio)</option>
+        <option value="me_only">Only Me (Microphone)</option>
+      </select>
+    </section>
+
+    <section class="transcript-box">
+      <label class="checkbox-row" for="transcriptEnabledCheck">
+        <input id="transcriptEnabledCheck" type="checkbox" checked />
+        <span>Runtime Live Transcript</span>
+      </label>
+      <div class="transcript-options">
+        <select id="transcriptSourceSelect" aria-label="Transcript Audio Source">
+          <option value="interviewer">Source: Interviewer</option>
+          <option value="combined">Source: Combined</option>
+          <option value="me">Source: Me</option>
+        </select>
+        <select id="transcriptFormatSelect" aria-label="Transcript File Format">
+          <option value="md">.md (Markdown)</option>
+          <option value="txt">.txt (Text)</option>
+        </select>
+      </div>
+    </section>
+
     <div id="alertBox" class="alert hidden" role="alert"></div>
 
     <section class="controls">

@@ -27,15 +27,25 @@ Request JSON:
   "meeting_title": "Python Lead Interview",
   "platform": "google_meet",
   "audio_format": "webm",
-  "audio_mode": "combined"
+  "audio_mode": "both",
+  "transcript_enabled": true,
+  "transcript_source": "interviewer",
+  "transcript_format": "md"
 }
 ```
+Supported `audio_mode` values: `both` (stores separate `combined`, `interviewer`, and `me` files), `interviewer_only`, `me_only`, `combined`.
+
 Response (`201 Created`):
 ```json
 {
   "recording_id": "rec_20261211_143000_a1b2c3",
   "recording_token": "<session-token>",
   "status": "recording",
+  "audio_mode": "both",
+  "transcript_enabled": true,
+  "transcript_source": "interviewer",
+  "transcript_format": "md",
+  "transcript_path": "..._transcript.md",
   "message": "Recording session started"
 }
 ```
@@ -44,9 +54,10 @@ Response (`201 Created`):
 Headers:
 - `Content-Type: application/octet-stream`
 - `X-Chunk-Sequence: <1-based integer>`
+- `X-Audio-Track: combined | interviewer | me` (optional, defaults to `combined`)
 - `X-Recording-Token: <session-token>`
 
-Body: Raw binary WebM chunk (max 25 MB by default). Idempotent for duplicate `(recording_id, sequence_number)`.
+Body: Raw binary WebM chunk (max 25 MB by default). Idempotent for duplicate `(recording_id, track, sequence_number)`. If runtime transcription is enabled and the chunk matches `transcript_source`, it is transcribed asynchronously via `faster-whisper` and appended to the `.md` or `.txt` file.
 
 ### `POST /api/recordings/{recording_id}/pause`
 Header: `X-Recording-Token: <session-token>`

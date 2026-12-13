@@ -19,6 +19,7 @@ from app.logging_config import configure_logging
 from app.services.chunk_service import ChunkService
 from app.services.recording_service import RecordingService, UnauthorizedRecordingError
 from app.services.storage_service import InsufficientStorageError, StorageService
+from app.services.transcript_service import TranscriptService
 from app.utils.file_utils import ensure_storage_directories
 from app.utils.validation import ValidationError
 
@@ -34,8 +35,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     db = DatabaseManager(resolved_settings.db_path)
     storage_service = StorageService(resolved_settings, db)
     chunk_service = ChunkService(resolved_settings, db, storage_service)
+    transcript_service = TranscriptService(resolved_settings, db)
     recording_service = RecordingService(
-        resolved_settings, db, storage_service, chunk_service
+        resolved_settings, db, storage_service, chunk_service, transcript_service
     )
 
     @asynccontextmanager
@@ -60,6 +62,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.db = db
     app.state.storage_service = storage_service
     app.state.chunk_service = chunk_service
+    app.state.transcript_service = transcript_service
     app.state.recording_service = recording_service
 
     origin_regex = re.compile(resolved_settings.allowed_origin_regex)
@@ -87,6 +90,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "Content-Type",
             "X-Chunk-Sequence",
             "X-Recording-Token",
+            "X-Audio-Track",
             "Range",
         ],
         expose_headers=["Content-Range", "Accept-Ranges", "Content-Length"],

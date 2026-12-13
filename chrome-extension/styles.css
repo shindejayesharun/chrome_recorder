@@ -171,7 +171,9 @@ body.page-body {
   color: var(--muted);
 }
 
-.field-group input {
+.field-group input,
+.field-group select,
+.transcript-options select {
   width: 100%;
   padding: 8px 10px;
   border-radius: 6px;
@@ -181,8 +183,35 @@ body.page-body {
   font-size: 13px;
 }
 
-.field-group input:disabled {
+.field-group input:disabled,
+.field-group select:disabled,
+.transcript-options select:disabled {
   opacity: 0.65;
+}
+
+.transcript-box {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.transcript-options {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr;
+  gap: 8px;
 }
 
 .alert {

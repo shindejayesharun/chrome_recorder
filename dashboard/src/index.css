@@ -373,3 +373,62 @@ body {
   margin: 0 0 6px;
   color: var(--text);
 }
+
+.track-tabs {
+  display: flex;
+  gap: 6px;
+}
+
+.mode-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.track-chips {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.chip-btn {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  color: #93c5fd;
+  border-radius: 5px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.chip-btn:hover {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--text);
+}
+
+.transcript-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.transcript-pre {
+  margin: 0;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px;
+  max-height: 360px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #e2e8f0;
+}

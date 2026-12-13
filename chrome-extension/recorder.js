@@ -1,5 +1,6 @@
 /**
- * Audio capture, Web Audio mixing, MediaRecorder chunking, and IndexedDB-backed upload queue.
+ * Multi-track audio capture, Web Audio mixing, MediaRecorder chunking,
+ * and IndexedDB-backed upload queue.
  */
 
 const CHUNK_TIMESLICE_MS = 5000;
@@ -8,10 +9,7 @@ const IDB_NAME = "LocalMeetRecorderDB";
 const IDB_STORE = "pendingChunks";
 
 function selectSupportedMimeType() {
-  const candidates = [
-    "audio/webm;codecs=opus",
-    "audio/webm",
-  ];
+  const candidates = ["audio/webm;codecs=opus", "audio/webm"];
   for (const candidate of candidates) {
     if (typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(candidate)) {
       return candidate;
@@ -34,14 +32,15 @@ function openChunkDb() {
   });
 }
 
-async function persistPendingChunk(recordingId, sequence, blob) {
+async function persistPendingChunk(recordingId, track, sequence, blob) {
   try {
     const db = await openChunkDb();
     await new Promise((resolve, reject) => {
       const tx = db.transaction(IDB_STORE, "readwrite");
       tx.objectStore(IDB_STORE).put({
-        key: `${recordingId}:${sequence}`,
+        key: `${recordingId}:${track}:${sequence}`,
         recordingId,
+        track,
         sequence,
         blob,
         createdAt: Date.now(),
@@ -51,16 +50,16 @@ async function persistPendingChunk(recordingId, sequence, blob) {
     });
     db.close();
   } catch {
-    // Non-fatal: in-memory queue still holds the chunk for active session
+    // Non-fatal: in-memory queue holds active session chunks
   }
 }
 
-async function removePersistedChunk(recordingId, sequence) {
+async function removePersistedChunk(recordingId, track, sequence) {
   try {
     const db = await openChunkDb();
     await new Promise((resolve, reject) => {
       const tx = db.transaction(IDB_STORE, "readwrite");
-      tx.objectStore(IDB_STORE).delete(`${recordingId}:${sequence}`);
+      tx.objectStore(IDB_STORE).delete(`${recordingId}:${track}:${sequence}`);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
@@ -79,15 +78,14 @@ class LocalMeetAudioRecorder {
     this.tabStream = null;
     this.micStream = null;
     this.audioCtx = null;
-    this.mediaRecorder = null;
+    this.trackRecorders = []; // [{ track, mediaRecorder, sequence }]
 
     this.recordingId = null;
     this.recordingToken = null;
-    this.sequenceNumber = 0;
+    this.audioMode = "both";
     this.chunksUploaded = 0;
     this.pendingQueue = [];
     this.isUploading = false;
-    this.stopPromiseResolve = null;
 
     this.startedAtMs = null;
     this.accumulatedPauseMs = 0;
@@ -102,41 +100,59 @@ class LocalMeetAudioRecorder {
     return Math.floor(elapsedMs / 1000);
   }
 
-  async start({ streamId, meetingTitle, platform }) {
+  async start({
+    streamId,
+    meetingTitle,
+    platform,
+    audioMode = "both",
+    transcriptEnabled = true,
+    transcriptSource = "interviewer",
+    transcriptFormat = "md",
+  }) {
     if (this.status === "recording" || this.status === "paused") {
       throw new Error("A recording is already active.");
     }
 
-    // 1. Capture meeting tab audio
-    try {
-      this.tabStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          mandatory: {
-            chromeMediaSource: "tab",
-            chromeMediaSourceId: streamId,
+    const needsTab = audioMode !== "me_only";
+    const needsMic = audioMode !== "interviewer_only";
+
+    // 1. Capture meeting tab audio when required
+    if (needsTab) {
+      if (!streamId) {
+        throw new Error("Missing tab capture stream ID.");
+      }
+      try {
+        this.tabStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            mandatory: {
+              chromeMediaSource: "tab",
+              chromeMediaSourceId: streamId,
+            },
           },
-        },
-        video: false,
-      });
-    } catch (err) {
-      throw new Error(`Unable to capture tab audio: ${err.message}`);
+          video: false,
+        });
+      } catch (err) {
+        throw new Error(`Unable to capture tab audio: ${err.message}`);
+      }
     }
 
-    // 2. Capture user microphone
-    try {
-      this.micStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-        video: false,
-      });
-    } catch (err) {
-      this._releaseStreams();
-      throw new Error(
-        `Microphone access error (${err.name || "PermissionError"}): ${err.message}. Click Grant next to Microphone in the popup.`
-      );
+    // 2. Capture user microphone when required
+    if (needsMic) {
+      try {
+        this.micStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+          video: false,
+        });
+      } catch (err) {
+        this._releaseStreams();
+        throw new Error(
+          `Microphone access error (${err.name || "PermissionError"}): ${err.message}. Click Grant next to Microphone in the popup.`
+        );
+      }
     }
 
     // 3. Start backend session
@@ -149,7 +165,10 @@ class LocalMeetAudioRecorder {
           meeting_title: meetingTitle || "Meeting Recording",
           platform: platform || "other",
           audio_format: "webm",
-          audio_mode: "combined",
+          audio_mode: audioMode,
+          transcript_enabled: Boolean(transcriptEnabled),
+          transcript_source: transcriptSource,
+          transcript_format: transcriptFormat,
         }),
       });
       if (!startResp.ok) {
@@ -164,67 +183,116 @@ class LocalMeetAudioRecorder {
 
     this.recordingId = sessionData.recording_id;
     this.recordingToken = sessionData.recording_token;
-    this.sequenceNumber = 0;
+    this.audioMode = audioMode;
     this.chunksUploaded = 0;
     this.pendingQueue = [];
+    this.trackRecorders = [];
 
-    // 4. Web Audio API mixing
-    // Route meeting tab audio BOTH to speakers (audioCtx.destination) and to the recording mixer,
-    // while routing microphone ONLY to the recording mixer so the user hears no self-echo.
+    // 4. Configure Web Audio routing and track MediaRecorders
     this.audioCtx = new AudioContext();
     if (this.audioCtx.state === "suspended") {
       await this.audioCtx.resume();
     }
 
-    const tabSource = this.audioCtx.createMediaStreamSource(this.tabStream);
-    const micSource = this.audioCtx.createMediaStreamSource(this.micStream);
-    const mixDestination = this.audioCtx.createMediaStreamDestination();
+    const streamsToRecord = [];
+    if (this.tabStream) {
+      const tabSource = this.audioCtx.createMediaStreamSource(this.tabStream);
+      // Keep meeting tab audible in speakers/headphones
+      tabSource.connect(this.audioCtx.destination);
 
-    tabSource.connect(this.audioCtx.destination);
-    tabSource.connect(mixDestination);
-    micSource.connect(mixDestination);
+      if (audioMode === "interviewer_only") {
+        streamsToRecord.push({ track: "interviewer", stream: this.tabStream });
+      } else if (audioMode === "both") {
+        const tabDest = this.audioCtx.createMediaStreamDestination();
+        tabSource.connect(tabDest);
+        streamsToRecord.push({ track: "interviewer", stream: tabDest.stream });
+
+        const micSource = this.audioCtx.createMediaStreamSource(this.micStream);
+        const micDest = this.audioCtx.createMediaStreamDestination();
+        micSource.connect(micDest);
+        streamsToRecord.push({ track: "me", stream: micDest.stream });
+
+        const mixDest = this.audioCtx.createMediaStreamDestination();
+        tabSource.connect(mixDest);
+        micSource.connect(mixDest);
+        streamsToRecord.push({ track: "combined", stream: mixDest.stream });
+      } else {
+        // Legacy 'combined' single-file mode
+        const mixDest = this.audioCtx.createMediaStreamDestination();
+        tabSource.connect(mixDest);
+        if (this.micStream) {
+          const micSource = this.audioCtx.createMediaStreamSource(this.micStream);
+          micSource.connect(mixDest);
+        }
+        streamsToRecord.push({ track: "combined", stream: mixDest.stream });
+      }
+    } else if (this.micStream) {
+      // me_only mode
+      streamsToRecord.push({ track: "me", stream: this.micStream });
+    }
 
     const mimeType = selectSupportedMimeType();
     const options = mimeType
       ? { mimeType, audioBitsPerSecond: 128000 }
       : { audioBitsPerSecond: 128000 };
 
-    this.mediaRecorder = new MediaRecorder(mixDestination.stream, options);
-    this.mediaRecorder.ondataavailable = (event) => {
-      if (event.data && event.data.size > 0) {
-        this.sequenceNumber += 1;
-        const seq = this.sequenceNumber;
-        this.pendingQueue.push({ sequence: seq, blob: event.data });
-        persistPendingChunk(this.recordingId, seq, event.data);
-        this._drainUploadQueue();
-      }
-    };
+    for (const entry of streamsToRecord) {
+      const mr = new MediaRecorder(entry.stream, options);
+      const tracker = {
+        track: entry.track,
+        mediaRecorder: mr,
+        sequence: 0,
+        stopResolve: null,
+      };
 
-    this.mediaRecorder.onerror = (event) => {
-      const msg = event.error ? event.error.message : "MediaRecorder error";
-      this.onError(msg);
-    };
+      mr.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) {
+          tracker.sequence += 1;
+          const seq = tracker.sequence;
+          this.pendingQueue.push({
+            track: tracker.track,
+            sequence: seq,
+            blob: event.data,
+          });
+          persistPendingChunk(this.recordingId, tracker.track, seq, event.data);
+          this._drainUploadQueue();
+        }
+      };
 
-    this.mediaRecorder.onstop = () => {
-      if (this.stopPromiseResolve) {
-        this.stopPromiseResolve();
-        this.stopPromiseResolve = null;
-      }
-    };
+      mr.onerror = (event) => {
+        const msg = event.error ? event.error.message : "MediaRecorder error";
+        this.onError(`[${tracker.track}] ${msg}`);
+      };
+
+      mr.onstop = () => {
+        if (tracker.stopResolve) {
+          tracker.stopResolve();
+          tracker.stopResolve = null;
+        }
+      };
+
+      this.trackRecorders.push(tracker);
+    }
 
     this.startedAtMs = Date.now();
     this.accumulatedPauseMs = 0;
     this.pausedAtMs = null;
     this.status = "recording";
-    this.mediaRecorder.start(CHUNK_TIMESLICE_MS);
+
+    for (const tracker of this.trackRecorders) {
+      tracker.mediaRecorder.start(CHUNK_TIMESLICE_MS);
+    }
+
     this._emitState();
     return sessionData;
   }
 
   async pause() {
-    if (this.status !== "recording" || !this.mediaRecorder) return;
-    if (this.mediaRecorder.state === "recording") {
-      this.mediaRecorder.pause();
+    if (this.status !== "recording" || this.trackRecorders.length === 0) return;
+    for (const tracker of this.trackRecorders) {
+      if (tracker.mediaRecorder.state === "recording") {
+        tracker.mediaRecorder.pause();
+      }
     }
     this.pausedAtMs = Date.now();
     this.status = "paused";
@@ -233,13 +301,15 @@ class LocalMeetAudioRecorder {
   }
 
   async resume() {
-    if (this.status !== "paused" || !this.mediaRecorder) return;
+    if (this.status !== "paused" || this.trackRecorders.length === 0) return;
     if (this.pausedAtMs) {
       this.accumulatedPauseMs += Date.now() - this.pausedAtMs;
       this.pausedAtMs = null;
     }
-    if (this.mediaRecorder.state === "paused") {
-      this.mediaRecorder.resume();
+    for (const tracker of this.trackRecorders) {
+      if (tracker.mediaRecorder.state === "paused") {
+        tracker.mediaRecorder.resume();
+      }
     }
     this.status = "recording";
     await this._postControl("resume");
@@ -247,23 +317,29 @@ class LocalMeetAudioRecorder {
   }
 
   async stop() {
-    if (!this.mediaRecorder || (this.status !== "recording" && this.status !== "paused")) {
+    if (
+      this.trackRecorders.length === 0 ||
+      (this.status !== "recording" && this.status !== "paused")
+    ) {
       return null;
     }
     const finalDurationSeconds = this.getDurationSeconds();
     this.status = "stopping";
     this._emitState();
 
-    if (this.mediaRecorder.state !== "inactive") {
-      await new Promise((resolve) => {
-        this.stopPromiseResolve = resolve;
-        this.mediaRecorder.stop();
-      });
-    }
+    await Promise.all(
+      this.trackRecorders.map((tracker) => {
+        if (tracker.mediaRecorder.state === "inactive") {
+          return Promise.resolve();
+        }
+        return new Promise((resolve) => {
+          tracker.stopResolve = resolve;
+          tracker.mediaRecorder.stop();
+        });
+      })
+    );
 
     this._releaseStreams();
-
-    // Wait for all pending chunks to flush
     await this._waitForQueueDrain();
 
     const stopResp = await fetch(
@@ -279,7 +355,9 @@ class LocalMeetAudioRecorder {
     );
     if (!stopResp.ok) {
       const errBody = await stopResp.json().catch(() => ({}));
-      throw new Error(errBody.detail || `Failed to finalize recording (HTTP ${stopResp.status})`);
+      throw new Error(
+        errBody.detail || `Failed to finalize recording (HTTP ${stopResp.status})`
+      );
     }
     const result = await stopResp.json();
     this._resetState();
@@ -297,7 +375,7 @@ class LocalMeetAudioRecorder {
         }
       );
     } catch {
-      // Allow local pause/resume even if backend is temporarily unreachable
+      // Non-fatal
     }
   }
 
@@ -308,9 +386,9 @@ class LocalMeetAudioRecorder {
     try {
       while (this.pendingQueue.length > 0) {
         const item = this.pendingQueue[0];
-        await this._uploadChunkWithRetry(item.sequence, item.blob);
+        await this._uploadChunkWithRetry(item.track, item.sequence, item.blob);
         this.pendingQueue.shift();
-        await removePersistedChunk(this.recordingId, item.sequence);
+        await removePersistedChunk(this.recordingId, item.track, item.sequence);
         this.chunksUploaded += 1;
         this._emitState();
       }
@@ -321,7 +399,7 @@ class LocalMeetAudioRecorder {
     }
   }
 
-  async _uploadChunkWithRetry(sequence, blob) {
+  async _uploadChunkWithRetry(track, sequence, blob) {
     let attempt = 0;
     while (attempt < MAX_UPLOAD_RETRIES) {
       try {
@@ -333,6 +411,7 @@ class LocalMeetAudioRecorder {
             headers: {
               "Content-Type": "application/octet-stream",
               "X-Chunk-Sequence": String(sequence),
+              "X-Audio-Track": track,
               "X-Recording-Token": this.recordingToken,
             },
             body: buffer,
@@ -356,7 +435,7 @@ class LocalMeetAudioRecorder {
 
   async _waitForQueueDrain() {
     let waits = 0;
-    while ((this.pendingQueue.length > 0 || this.isUploading) && waits < 120) {
+    while ((this.pendingQueue.length > 0 || this.isUploading) && waits < 160) {
       if (!this.isUploading && this.pendingQueue.length > 0) {
         await this._drainUploadQueue();
       }
@@ -381,15 +460,16 @@ class LocalMeetAudioRecorder {
       this.audioCtx.close().catch(() => {});
       this.audioCtx = null;
     }
-    this.mediaRecorder = null;
+    this.trackRecorders = [];
   }
 
   _resetState() {
     this.recordingId = null;
     this.recordingToken = null;
-    this.sequenceNumber = 0;
+    this.audioMode = "both";
     this.chunksUploaded = 0;
     this.pendingQueue = [];
+    this.trackRecorders = [];
     this.startedAtMs = null;
     this.accumulatedPauseMs = 0;
     this.pausedAtMs = null;

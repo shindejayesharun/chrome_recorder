@@ -1,16 +1,19 @@
 import { useState } from "react";
 import { getDownloadUrl } from "../services/api";
 import {
+  AUDIO_MODE_LABELS,
   formatBytes,
   formatDate,
   formatDuration,
   PLATFORM_LABELS,
+  TRACK_LABELS,
 } from "../utils/formatters";
 
 export function RecordingTable({
   recordings,
   activeRecordingId,
   onPlay,
+  onOpenTranscript,
   onRename,
   onDelete,
   onRecover,
@@ -50,7 +53,7 @@ export function RecordingTable({
           <tr>
             <th>Date</th>
             <th>Meeting</th>
-            <th>Platform</th>
+            <th>Mode &amp; Tracks</th>
             <th>Duration</th>
             <th>Size</th>
             <th>Status</th>
@@ -63,6 +66,12 @@ export function RecordingTable({
             const isCompleted = rec.status === "completed";
             const isRecoverable = !isCompleted && rec.chunk_count > 0;
             const isPlaying = activeRecordingId === rec.id;
+            const tracks =
+              rec.tracks && rec.tracks.length > 0
+                ? rec.tracks
+                : isCompleted && rec.file_name
+                  ? [{ track_type: "combined", file_name: rec.file_name }]
+                  : [];
 
             return (
               <tr key={rec.id} className={isPlaying ? "row-active" : ""}>
@@ -96,13 +105,35 @@ export function RecordingTable({
                       </button>
                     </div>
                   ) : (
-                    <span className="meeting-title">{rec.meeting_title}</span>
+                    <div>
+                      <div className="meeting-title">{rec.meeting_title}</div>
+                      <span className="pill" style={{ marginTop: 4 }}>
+                        {PLATFORM_LABELS[rec.platform] || rec.platform}
+                      </span>
+                    </div>
                   )}
                 </td>
                 <td>
-                  <span className="pill">
-                    {PLATFORM_LABELS[rec.platform] || rec.platform}
-                  </span>
+                  <div className="mode-cell">
+                    <span className="stat-sub">
+                      {AUDIO_MODE_LABELS[rec.audio_mode] || rec.audio_mode}
+                    </span>
+                    {tracks.length > 0 && (
+                      <div className="track-chips">
+                        {tracks.map((t) => (
+                          <button
+                            key={t.track_type}
+                            type="button"
+                            className="chip-btn"
+                            title={`Play ${TRACK_LABELS[t.track_type] || t.track_type} track`}
+                            onClick={() => onPlay(rec, t.track_type)}
+                          >
+                            {TRACK_LABELS[t.track_type] || t.track_type}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </td>
                 <td className="mono">{formatDuration(rec.duration_seconds)}</td>
                 <td>{formatBytes(rec.file_size_bytes)}</td>
@@ -118,18 +149,28 @@ export function RecordingTable({
                         <button
                           className="btn btn-primary btn-sm"
                           type="button"
-                          onClick={() => onPlay(rec)}
+                          onClick={() => onPlay(rec, tracks[0]?.track_type || null)}
                         >
                           {isPlaying ? "Playing" : "Play"}
                         </button>
                         <a
                           className="btn btn-outline btn-sm"
-                          href={getDownloadUrl(rec.id)}
+                          href={getDownloadUrl(rec.id, tracks[0]?.track_type || null)}
                           download
                         >
                           Download
                         </a>
                       </>
+                    )}
+
+                    {(isCompleted || rec.transcript_available || rec.transcript_enabled) && (
+                      <button
+                        className="btn btn-outline btn-sm"
+                        type="button"
+                        onClick={() => onOpenTranscript(rec)}
+                      >
+                        Transcript{rec.transcript_available ? ` (.${rec.transcript_format})` : ""}
+                      </button>
                     )}
 
                     {isRecoverable && (

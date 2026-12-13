@@ -39,6 +39,7 @@ def test_full_recording_lifecycle_and_streaming(
             "platform": "google_meet",
             "audio_format": "webm",
             "audio_mode": "combined",
+            "transcript_enabled": False,
         },
     )
     assert start_resp.status_code == 201
@@ -258,3 +259,134 @@ def test_interrupted_session_recovery_across_backend_restart(tmp_path: Path):
         assert rec_resp.json()["file_size_bytes"] == len(SAMPLE_CHUNK_1) + len(
             SAMPLE_CHUNK_2
         )
+
+
+def test_multi_track_both_mode_and_runtime_transcript_files(
+    client: TestClient, temp_settings: Settings
+):
+    # Start in 'both' mode with runtime transcript enabled (.md on interviewer)
+    start_resp = client.post(
+        "/api/recordings/start",
+        json={
+            "meeting_title": "Multi Track System Design",
+            "platform": "google_meet",
+            "audio_format": "webm",
+            "audio_mode": "both",
+            "transcript_enabled": True,
+            "transcript_source": "interviewer",
+            "transcript_format": "md",
+        },
+    )
+    assert start_resp.status_code == 201
+    start_data = start_resp.json()
+    rec_id = start_data["recording_id"]
+    token = start_data["recording_token"]
+    assert start_data["audio_mode"] == "both"
+    assert start_data["transcript_path"].endswith(".md")
+    assert Path(start_data["transcript_path"]).exists()
+
+    # Upload separate chunks for combined, interviewer, and me tracks
+    for track, payload in [
+        ("combined", SAMPLE_CHUNK_1),
+        ("interviewer", SAMPLE_CHUNK_1 + b"int"),
+        ("me", SAMPLE_CHUNK_2),
+    ]:
+        up = client.post(
+            f"/api/recordings/{rec_id}/chunks",
+            headers={
+                "X-Chunk-Sequence": "1",
+                "X-Audio-Track": track,
+                "X-Recording-Token": token,
+            },
+            content=payload,
+        )
+        assert up.status_code == 200
+        assert up.json()["track"] == track
+
+    # Live transcript endpoint works even before stop
+    live_t = client.get(f"/api/recordings/{rec_id}/transcript")
+    assert live_t.status_code == 200
+    assert "Multi Track System Design" in live_t.json()["content"]
+
+    stop_resp = client.post(
+        f"/api/recordings/{rec_id}/stop",
+        headers={"X-Recording-Token": token},
+        json={"duration_seconds": 42},
+    )
+    assert stop_resp.status_code == 200
+    stop_data = stop_resp.json()
+    track_names = {t["track_type"] for t in stop_data["tracks"]}
+    assert track_names == {"combined", "interviewer", "me"}
+    for t in stop_data["tracks"]:
+        assert Path(t["file_path"]).exists()
+
+    # Verify per-track audio streaming & download
+    int_audio = client.get(
+        f"/api/recordings/{rec_id}/audio", params={"track": "interviewer"}
+    )
+    assert int_audio.status_code == 200
+    assert int_audio.content == SAMPLE_CHUNK_1 + b"int"
+
+    me_dl = client.get(
+        f"/api/recordings/{rec_id}/download", params={"track": "me"}
+    )
+    assert me_dl.status_code == 200
+    assert me_dl.content == SAMPLE_CHUNK_2
+
+    t_dl = client.get(f"/api/recordings/{rec_id}/transcript/download")
+    assert t_dl.status_code == 200
+    assert "Multi Track System Design" in t_dl.text
+
+    # Delete removes all track files and transcript file
+    del_resp = client.delete(f"/api/recordings/{rec_id}")
+    assert del_resp.status_code == 200
+    assert not Path(start_data["transcript_path"]).exists()
+    for t in stop_data["tracks"]:
+        assert not Path(t["file_path"]).exists()
+
+
+def test_interviewer_only_and_me_only_modes_with_txt_transcript(
+    client: TestClient,
+):
+    for mode, expected_track, expected_source in [
+        ("interviewer_only", "interviewer", "interviewer"),
+        ("me_only", "me", "me"),
+    ]:
+        start = client.post(
+            "/api/recordings/start",
+            json={
+                "meeting_title": f"Mode {mode}",
+                "platform": "microsoft_teams",
+                "audio_mode": mode,
+                "transcript_enabled": True,
+                "transcript_source": "combined",
+                "transcript_format": "txt",
+            },
+        ).json()
+        rec_id = start["recording_id"]
+        token = start["recording_token"]
+        assert start["transcript_source"] == expected_source
+        assert start["transcript_format"] == "txt"
+        assert start["transcript_path"].endswith(".txt")
+
+        up = client.post(
+            f"/api/recordings/{rec_id}/chunks",
+            headers={
+                "X-Chunk-Sequence": "1",
+                "X-Audio-Track": expected_track,
+                "X-Recording-Token": token,
+            },
+            content=SAMPLE_CHUNK_1,
+        )
+        assert up.status_code == 200
+
+        stop = client.post(
+            f"/api/recordings/{rec_id}/stop",
+            headers={"X-Recording-Token": token},
+            json={"duration_seconds": 10},
+        )
+        assert stop.status_code == 200
+        tracks = stop.json()["tracks"]
+        assert len(tracks) == 1
+        assert tracks[0]["track_type"] == expected_track
+        assert tracks[0]["file_name"] == f"{rec_id}_{expected_track}.webm"

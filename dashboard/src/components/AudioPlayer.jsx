@@ -1,16 +1,29 @@
 import { useEffect, useRef, useState } from "react";
 import { getAudioStreamUrl, getDownloadUrl } from "../services/api";
-import { formatDuration, PLATFORM_LABELS } from "../utils/formatters";
+import {
+  formatDuration,
+  PLATFORM_LABELS,
+  TRACK_LABELS,
+} from "../utils/formatters";
 
 const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2];
 
-export function AudioPlayer({ recording, onClose }) {
+export function AudioPlayer({ recording, selectedTrack, onSelectTrack, onClose }) {
   const audioRef = useRef(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(recording?.duration_seconds || 0);
   const [volume, setVolume] = useState(1);
   const [playbackRate, setPlaybackRate] = useState(1);
+
+  const availableTracks =
+    recording?.tracks && recording.tracks.length > 0
+      ? recording.tracks.map((t) => t.track_type)
+      : ["combined"];
+  const activeTrack =
+    selectedTrack && availableTracks.includes(selectedTrack)
+      ? selectedTrack
+      : availableTracks[0];
 
   useEffect(() => {
     setCurrentTime(0);
@@ -25,7 +38,7 @@ export function AudioPlayer({ recording, onClose }) {
         .then(() => setIsPlaying(true))
         .catch(() => setIsPlaying(false));
     }
-  }, [recording?.id]);
+  }, [recording?.id, activeTrack]);
 
   if (!recording) return null;
 
@@ -71,7 +84,7 @@ export function AudioPlayer({ recording, onClose }) {
     <section className="player-card" aria-label="Recording Player">
       <audio
         ref={audioRef}
-        src={getAudioStreamUrl(recording.id)}
+        src={getAudioStreamUrl(recording.id, activeTrack)}
         onTimeUpdate={() => setCurrentTime(audioRef.current?.currentTime || 0)}
         onLoadedMetadata={() => {
           const metaDur = audioRef.current?.duration;
@@ -85,17 +98,36 @@ export function AudioPlayer({ recording, onClose }) {
       <div className="player-header">
         <div>
           <span className="player-tag">
-            {PLATFORM_LABELS[recording.platform] || recording.platform}
+            {PLATFORM_LABELS[recording.platform] || recording.platform} &bull;{" "}
+            {TRACK_LABELS[activeTrack] || activeTrack} Track
           </span>
           <h2 className="player-title">{recording.meeting_title}</h2>
         </div>
+
         <div className="player-top-actions">
+          {availableTracks.length > 1 && (
+            <div className="track-tabs">
+              {availableTracks.map((trk) => (
+                <button
+                  key={trk}
+                  type="button"
+                  className={`btn btn-sm ${
+                    trk === activeTrack ? "btn-primary" : "btn-outline"
+                  }`}
+                  onClick={() => onSelectTrack(trk)}
+                >
+                  {TRACK_LABELS[trk] || trk}
+                </button>
+              ))}
+            </div>
+          )}
+
           <a
             className="btn btn-outline"
-            href={getDownloadUrl(recording.id)}
+            href={getDownloadUrl(recording.id, activeTrack)}
             download
           >
-            Download
+            Download ({TRACK_LABELS[activeTrack] || activeTrack})
           </a>
           <button className="btn btn-outline" type="button" onClick={onClose}>
             Close

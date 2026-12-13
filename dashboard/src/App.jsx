@@ -3,6 +3,7 @@ import { AudioPlayer } from "./components/AudioPlayer";
 import { OverviewCards } from "./components/OverviewCards";
 import { RecordingFilters } from "./components/RecordingFilters";
 import { RecordingTable } from "./components/RecordingTable";
+import { TranscriptViewer } from "./components/TranscriptViewer";
 import { useRecordings } from "./hooks/useRecordings";
 
 export default function App() {
@@ -25,12 +26,23 @@ export default function App() {
   } = useRecordings();
 
   const [activeRecording, setActiveRecording] = useState(null);
+  const [selectedTrack, setSelectedTrack] = useState(null);
+  const [transcriptRecording, setTranscriptRecording] = useState(null);
+
+  const handlePlay = (rec, track = null) => {
+    setActiveRecording(rec);
+    setSelectedTrack(track);
+  };
 
   const onDelete = async (recordingId) => {
     try {
       await handleDelete(recordingId);
       if (activeRecording?.id === recordingId) {
         setActiveRecording(null);
+        setSelectedTrack(null);
+      }
+      if (transcriptRecording?.id === recordingId) {
+        setTranscriptRecording(null);
       }
     } catch (err) {
       setError(err.message);
@@ -42,6 +54,11 @@ export default function App() {
       await handleRename(recordingId, newTitle);
       if (activeRecording?.id === recordingId) {
         setActiveRecording((prev) =>
+          prev ? { ...prev, meeting_title: newTitle } : null
+        );
+      }
+      if (transcriptRecording?.id === recordingId) {
+        setTranscriptRecording((prev) =>
           prev ? { ...prev, meeting_title: newTitle } : null
         );
       }
@@ -102,7 +119,18 @@ export default function App() {
 
       <AudioPlayer
         recording={activeRecording}
-        onClose={() => setActiveRecording(null)}
+        selectedTrack={selectedTrack}
+        onSelectTrack={setSelectedTrack}
+        onClose={() => {
+          setActiveRecording(null);
+          setSelectedTrack(null);
+        }}
+      />
+
+      <TranscriptViewer
+        recording={transcriptRecording}
+        onClose={() => setTranscriptRecording(null)}
+        onGenerated={refresh}
       />
 
       <section className="library-card">
@@ -118,7 +146,8 @@ export default function App() {
           <RecordingTable
             recordings={recordings}
             activeRecordingId={activeRecording?.id}
-            onPlay={setActiveRecording}
+            onPlay={handlePlay}
+            onOpenTranscript={setTranscriptRecording}
             onRename={onRename}
             onDelete={onDelete}
             onRecover={onRecover}

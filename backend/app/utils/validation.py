@@ -7,7 +7,10 @@ import secrets
 RECORDING_ID_PATTERN = re.compile(r"^rec_[a-zA-Z0-9_-]{3,64}$")
 ALLOWED_PLATFORMS = {"google_meet", "microsoft_teams", "zoom_web", "other"}
 ALLOWED_AUDIO_FORMATS = {"webm"}
-ALLOWED_AUDIO_MODES = {"combined"}
+ALLOWED_AUDIO_MODES = {"combined", "both", "interviewer_only", "me_only"}
+ALLOWED_TRACK_TYPES = {"combined", "interviewer", "me"}
+ALLOWED_TRANSCRIPT_SOURCES = {"interviewer", "combined", "me", "none"}
+ALLOWED_TRANSCRIPT_FORMATS = {"md", "txt"}
 
 
 class ValidationError(ValueError):
@@ -55,11 +58,41 @@ def validate_audio_format(audio_format: str) -> str:
 
 
 def validate_audio_mode(audio_mode: str) -> str:
-    """Validate requested audio mixing mode."""
+    """Validate requested audio mixing/track mode."""
     cleaned = (audio_mode or "").strip().lower()
     if cleaned not in ALLOWED_AUDIO_MODES:
         raise ValidationError(
             f"Unsupported audio_mode '{audio_mode}'. Supported: {', '.join(sorted(ALLOWED_AUDIO_MODES))}."
+        )
+    return cleaned
+
+
+def validate_track_type(track: str) -> str:
+    """Validate audio track identifier."""
+    cleaned = (track or "combined").strip().lower()
+    if cleaned not in ALLOWED_TRACK_TYPES:
+        raise ValidationError(
+            f"Unsupported track '{track}'. Supported: {', '.join(sorted(ALLOWED_TRACK_TYPES))}."
+        )
+    return cleaned
+
+
+def validate_transcript_source(source: str) -> str:
+    """Validate runtime transcription source track."""
+    cleaned = (source or "interviewer").strip().lower()
+    if cleaned not in ALLOWED_TRANSCRIPT_SOURCES:
+        raise ValidationError(
+            f"Unsupported transcript_source '{source}'. Supported: {', '.join(sorted(ALLOWED_TRANSCRIPT_SOURCES))}."
+        )
+    return cleaned
+
+
+def validate_transcript_format(fmt: str) -> str:
+    """Validate transcript output file format (.md or .txt)."""
+    cleaned = (fmt or "md").strip().lower().lstrip(".")
+    if cleaned not in ALLOWED_TRANSCRIPT_FORMATS:
+        raise ValidationError(
+            f"Unsupported transcript_format '{fmt}'. Supported: {', '.join(sorted(ALLOWED_TRANSCRIPT_FORMATS))}."
         )
     return cleaned
 

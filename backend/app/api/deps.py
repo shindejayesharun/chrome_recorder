@@ -7,6 +7,7 @@ from app.database.connection import DatabaseManager
 from app.services.chunk_service import ChunkService
 from app.services.recording_service import RecordingService
 from app.services.storage_service import StorageService
+from app.services.transcript_service import TranscriptService
 
 
 def get_settings_dep(request: Request) -> Settings:
@@ -23,6 +24,10 @@ def get_storage_service(request: Request) -> StorageService:
 
 def get_chunk_service(request: Request) -> ChunkService:
     return request.app.state.chunk_service
+
+
+def get_transcript_service(request: Request) -> TranscriptService:
+    return request.app.state.transcript_service
 
 
 def get_recording_service(request: Request) -> RecordingService:

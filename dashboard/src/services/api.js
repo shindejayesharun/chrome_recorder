@@ -59,14 +59,36 @@ export function recoverRecording(recordingId) {
   );
 }
 
+export function fetchTranscript(recordingId) {
+  return requestJson(
+    `/api/recordings/${encodeURIComponent(recordingId)}/transcript`
+  );
+}
+
+export function generateTranscript(recordingId, source, format) {
+  return requestJson(
+    `/api/recordings/${encodeURIComponent(recordingId)}/transcript`,
+    {
+      method: "POST",
+      body: JSON.stringify({ source, format }),
+    }
+  );
+}
+
 export function createDatabaseBackup() {
   return requestJson("/api/storage/backup", { method: "POST" });
 }
 
-export function getAudioStreamUrl(recordingId) {
-  return `${API_BASE}/api/recordings/${encodeURIComponent(recordingId)}/audio`;
+export function getAudioStreamUrl(recordingId, track = null) {
+  const q = track ? `?track=${encodeURIComponent(track)}` : "";
+  return `${API_BASE}/api/recordings/${encodeURIComponent(recordingId)}/audio${q}`;
 }
 
-export function getDownloadUrl(recordingId) {
-  return `${API_BASE}/api/recordings/${encodeURIComponent(recordingId)}/download`;
+export function getDownloadUrl(recordingId, track = null) {
+  const q = track ? `?track=${encodeURIComponent(track)}` : "";
+  return `${API_BASE}/api/recordings/${encodeURIComponent(recordingId)}/download${q}`;
+}
+
+export function getTranscriptDownloadUrl(recordingId) {
+  return `${API_BASE}/api/recordings/${encodeURIComponent(recordingId)}/transcript/download`;
 }

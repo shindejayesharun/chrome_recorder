@@ -139,24 +139,36 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             active: true,
             currentWindow: true,
           });
-          if (!activeTab || !isCapturableUrl(activeTab.url)) {
+          const audioMode = message.payload?.audioMode || "both";
+          const needsTab = audioMode !== "me_only";
+
+          if (needsTab && (!activeTab || !isCapturableUrl(activeTab.url))) {
             throw new Error(
               "Open a Google Meet, Microsoft Teams Web, or web meeting tab before recording."
             );
           }
 
-          const platform = detectPlatformFromUrl(activeTab.url);
-          const meetingTitle =
-            (message.payload?.meetingTitle || activeTab.title || "Meeting Recording").trim();
+          const platform = detectPlatformFromUrl(activeTab?.url);
+          const meetingTitle = (
+            message.payload?.meetingTitle ||
+            activeTab?.title ||
+            "Meeting Recording"
+          ).trim();
 
-          const streamId = await chrome.tabCapture.getMediaStreamId({
-            targetTabId: activeTab.id,
-          });
+          const streamId = needsTab
+            ? await chrome.tabCapture.getMediaStreamId({
+                targetTabId: activeTab.id,
+              })
+            : null;
 
           const resp = await sendToOffscreen("OFFSCREEN_START", {
             streamId,
             meetingTitle,
             platform,
+            audioMode,
+            transcriptEnabled: Boolean(message.payload?.transcriptEnabled ?? true),
+            transcriptSource: message.payload?.transcriptSource || "interviewer",
+            transcriptFormat: message.payload?.transcriptFormat || "md",
           });
 
           if (!resp || !resp.ok) {

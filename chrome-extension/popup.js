@@ -17,6 +17,10 @@ const els = {
   grantMicBtn: document.getElementById("grantMicBtn"),
   backendValue: document.getElementById("backendValue"),
   meetingTitleInput: document.getElementById("meetingTitleInput"),
+  audioModeSelect: document.getElementById("audioModeSelect"),
+  transcriptEnabledCheck: document.getElementById("transcriptEnabledCheck"),
+  transcriptSourceSelect: document.getElementById("transcriptSourceSelect"),
+  transcriptFormatSelect: document.getElementById("transcriptFormatSelect"),
   alertBox: document.getElementById("alertBox"),
   startBtn: document.getElementById("startBtn"),
   pauseBtn: document.getElementById("pauseBtn"),
@@ -46,6 +50,50 @@ function showAlert(message, type = "error") {
   }
   els.alertBox.className = type === "error" ? "alert" : `alert ${type}`;
   els.alertBox.textContent = message;
+}
+
+function syncTranscriptSourceWithAudioMode() {
+  const mode = els.audioModeSelect.value;
+  const enabled = els.transcriptEnabledCheck.checked;
+  if (mode === "interviewer_only") {
+    els.transcriptSourceSelect.value = "interviewer";
+    els.transcriptSourceSelect.disabled = true;
+  } else if (mode === "me_only") {
+    els.transcriptSourceSelect.value = "me";
+    els.transcriptSourceSelect.disabled = true;
+  } else {
+    els.transcriptSourceSelect.disabled = !enabled;
+  }
+  els.transcriptFormatSelect.disabled = !enabled;
+}
+
+async function loadSavedPreferences() {
+  const stored = await chrome.storage.local.get([
+    "audioMode",
+    "transcriptEnabled",
+    "transcriptSource",
+    "transcriptFormat",
+  ]);
+  if (stored.audioMode) els.audioModeSelect.value = stored.audioMode;
+  if (typeof stored.transcriptEnabled === "boolean") {
+    els.transcriptEnabledCheck.checked = stored.transcriptEnabled;
+  }
+  if (stored.transcriptSource) {
+    els.transcriptSourceSelect.value = stored.transcriptSource;
+  }
+  if (stored.transcriptFormat) {
+    els.transcriptFormatSelect.value = stored.transcriptFormat;
+  }
+  syncTranscriptSourceWithAudioMode();
+}
+
+function savePreferences() {
+  chrome.storage.local.set({
+    audioMode: els.audioModeSelect.value,
+    transcriptEnabled: els.transcriptEnabledCheck.checked,
+    transcriptSource: els.transcriptSourceSelect.value,
+    transcriptFormat: els.transcriptFormatSelect.value,
+  });
 }
 
 async function checkBackendHealth() {
@@ -123,9 +171,20 @@ function renderState(state, activeTab) {
   const isRecording = status === "recording";
   const isPaused = status === "paused";
   const isStopping = status === "stopping";
+  const audioMode = els.audioModeSelect.value;
+  const needsTab = audioMode !== "me_only";
 
   els.meetingTitleInput.disabled = !isIdle;
-  els.startBtn.disabled = !isIdle || !backendConnected || !currentCapturable;
+  els.audioModeSelect.disabled = !isIdle;
+  els.transcriptEnabledCheck.disabled = !isIdle;
+  if (!isIdle) {
+    els.transcriptSourceSelect.disabled = true;
+    els.transcriptFormatSelect.disabled = true;
+  } else {
+    syncTranscriptSourceWithAudioMode();
+  }
+
+  els.startBtn.disabled = !isIdle || !backendConnected || (needsTab && !currentCapturable);
   els.pauseBtn.disabled = !(isRecording || isPaused) || isStopping;
   els.pauseBtn.textContent = isPaused ? "RESUME" : "PAUSE";
   els.stopBtn.disabled = !(isRecording || isPaused) || isStopping;
@@ -134,12 +193,12 @@ function renderState(state, activeTab) {
     showAlert(state.lastError, "error");
   } else if (!backendConnected) {
     showAlert(
-      "Local FastAPI backend is not reachable at http://127.0.0.1:8000. Run scripts/start.ps1 first.",
+      "Local backend is not reachable at http://127.0.0.1:8000. Launch LocalMeetRecorder first.",
       "warning"
     );
-  } else if (isIdle && !currentCapturable) {
+  } else if (isIdle && needsTab && !currentCapturable) {
     showAlert(
-      "Switch to a Google Meet, Microsoft Teams Web, or web meeting tab to record.",
+      "Switch to a Google Meet or Teams tab (or select 'Only Me' mode).",
       "warning"
     );
   } else {
@@ -154,23 +213,47 @@ async function refreshContext() {
   }
 }
 
+els.audioModeSelect.addEventListener("change", () => {
+  syncTranscriptSourceWithAudioMode();
+  savePreferences();
+  refreshContext();
+});
+
+els.transcriptEnabledCheck.addEventListener("change", () => {
+  syncTranscriptSourceWithAudioMode();
+  savePreferences();
+});
+
+els.transcriptSourceSelect.addEventListener("change", savePreferences);
+els.transcriptFormatSelect.addEventListener("change", savePreferences);
+
 els.grantMicBtn.addEventListener("click", async () => {
   await chrome.runtime.sendMessage({ type: "OPEN_PERMISSIONS_PAGE" });
 });
 
 els.startBtn.addEventListener("click", async () => {
-  if (micState !== "granted") {
+  const audioMode = els.audioModeSelect.value;
+  const needsMic = audioMode !== "interviewer_only";
+  if (needsMic && micState !== "granted") {
     showAlert(
-      "Microphone permission is required. Opening permission setup tab...",
+      "Microphone permission is required for this mode. Opening permission setup tab...",
       "warning"
     );
     await chrome.runtime.sendMessage({ type: "OPEN_PERMISSIONS_PAGE" });
     return;
   }
+
+  savePreferences();
   els.startBtn.disabled = true;
   const resp = await chrome.runtime.sendMessage({
     type: "START_RECORDING",
-    payload: { meetingTitle: els.meetingTitleInput.value },
+    payload: {
+      meetingTitle: els.meetingTitleInput.value,
+      audioMode,
+      transcriptEnabled: els.transcriptEnabledCheck.checked,
+      transcriptSource: els.transcriptSourceSelect.value,
+      transcriptFormat: els.transcriptFormatSelect.value,
+    },
   });
   if (resp && resp.ok) {
     renderState(resp.state);
@@ -197,8 +280,9 @@ els.stopBtn.addEventListener("click", async () => {
   els.pauseBtn.disabled = true;
   const resp = await chrome.runtime.sendMessage({ type: "STOP_RECORDING" });
   if (resp && resp.ok) {
+    const trackCount = resp.result.tracks ? resp.result.tracks.length : 1;
     showAlert(
-      `Saved ${resp.result.file_name} (${formatDuration(resp.result.duration_seconds)}).`,
+      `Saved ${trackCount} audio file(s) (${formatDuration(resp.result.duration_seconds)}).`,
       "success"
     );
     renderState(resp.state);
@@ -227,6 +311,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
 });
 
 (async () => {
+  await loadSavedPreferences();
   await Promise.all([checkBackendHealth(), checkMicrophonePermission()]);
   await refreshContext();
   setInterval(refreshContext, 1000);
