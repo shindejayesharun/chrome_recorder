@@ -546,3 +546,182 @@ class TranscriptService:
                 logger.warning("Drive update failed after regenerate: %s", g_exc)
 
         return transcript_path
+
+    async def extract_latest_interviewer_text(
+        self,
+        recording_id: str,
+        audio_mode: str,
+        since_seconds: float = 0.0,
+    ) -> dict:
+        """Extract the interviewer's most recent spoken utterance from the active session."""
+        # 1. Flush pending chunk task if one is currently running
+        task = self._pending_tasks.get(recording_id)
+        if task is not None and not task.done():
+            try:
+                await asyncio.wait_for(asyncio.shield(task), timeout=6.0)
+            except Exception:
+                pass
+
+        session = self._sessions.get(recording_id)
+
+        # Case A: Active runtime transcript is already tracking 'interviewer'
+        if session is not None and session.track == "interviewer" and session.stream_path.exists():
+            start_from = max(0.0, since_seconds)
+            result = await asyncio.to_thread(
+                self._transcribe_recent_utterances,
+                session.stream_path,
+                start_from,
+            )
+            if result["text"]:
+                return {
+                    "recording_id": recording_id,
+                    "source": "interviewer",
+                    **result,
+                }
+            # Fallback to reading last committed interviewer line from transcript file
+            tail_text, tail_ts = self._read_last_transcript_line(session.transcript_path)
+            return {
+                "recording_id": recording_id,
+                "source": "interviewer",
+                "text": tail_text,
+                "timestamp_range": tail_ts,
+                "audio_end_seconds": max(session.committed_seconds, start_from),
+            }
+
+        # Case B: 'both' or 'interviewer_only' has interviewer chunks on disk even if transcript_source != 'interviewer'
+        interviewer_dir = self.settings.temp_dir / recording_id / "interviewer"
+        if interviewer_dir.exists():
+            chunk_files = sorted(interviewer_dir.glob("chunk_*.webm"))
+            if chunk_files:
+                probe_path = self.settings.temp_dir / recording_id / "_latest_interviewer_probe.webm"
+                # Always keep chunk 1 (WebM EBML header) + last 4 chunks (~20s)
+                selected = [chunk_files[0]]
+                if len(chunk_files) > 1:
+                    selected.extend(chunk_files[-4:] if len(chunk_files) > 4 else chunk_files[1:])
+                # Deduplicate while preserving order
+                seen = set()
+                ordered = []
+                for cf in selected:
+                    if cf not in seen:
+                        seen.add(cf)
+                        ordered.append(cf)
+                with probe_path.open("wb") as out:
+                    for cf in ordered:
+                        out.write(cf.read_bytes())
+
+                result = await asyncio.to_thread(
+                    self._transcribe_recent_utterances,
+                    probe_path,
+                    max(0.0, since_seconds),
+                )
+                probe_path.unlink(missing_ok=True)
+                return {
+                    "recording_id": recording_id,
+                    "source": "interviewer",
+                    **result,
+                }
+
+        # Case C: Only combined track exists (or completed recording transcript)
+        if session is not None and session.stream_path.exists():
+            result = await asyncio.to_thread(
+                self._transcribe_recent_utterances,
+                session.stream_path,
+                max(0.0, since_seconds),
+            )
+            if result["text"]:
+                return {
+                    "recording_id": recording_id,
+                    "source": session.track,
+                    **result,
+                }
+            tail_text, tail_ts = self._read_last_transcript_line(session.transcript_path)
+            return {
+                "recording_id": recording_id,
+                "source": session.track,
+                "text": tail_text,
+                "timestamp_range": tail_ts,
+                "audio_end_seconds": session.committed_seconds,
+            }
+
+        return {
+            "recording_id": recording_id,
+            "source": "interviewer" if audio_mode in ("both", "interviewer_only") else "combined",
+            "text": "",
+            "timestamp_range": None,
+            "audio_end_seconds": since_seconds,
+        }
+
+    def _transcribe_recent_utterances(
+        self, audio_path: Path, since_seconds: float
+    ) -> dict:
+        """Decode audio after since_seconds (or last 20s) and return latest spoken text."""
+        if not audio_path.exists() or audio_path.stat().st_size == 0:
+            return {"text": "", "timestamp_range": None, "audio_end_seconds": since_seconds}
+
+        audio_arr, total_end = self._decode_audio_slice(audio_path, since_seconds)
+        if len(audio_arr) / float(TARGET_SAMPLE_RATE) < 0.4:
+            return {"text": "", "timestamp_range": None, "audio_end_seconds": total_end}
+
+        # Limit to at most last 25 seconds for fast interactive response
+        max_samples = 25 * TARGET_SAMPLE_RATE
+        offset_base = since_seconds
+        if len(audio_arr) > max_samples:
+            trimmed = len(audio_arr) - max_samples
+            audio_arr = audio_arr[-max_samples:]
+            offset_base = max(since_seconds, total_end - 25.0)
+
+        model = self._get_model()
+        segments, _ = model.transcribe(
+            audio_arr,
+            language=self.settings.whisper_language,
+            beam_size=3,
+            condition_on_previous_text=True,
+            initial_prompt=self.settings.whisper_initial_prompt,
+            vad_filter=True,
+            vad_parameters={
+                "threshold": 0.35,
+                "min_speech_duration_ms": 150,
+                "min_silence_duration_ms": 350,
+                "speech_pad_ms": 300,
+            },
+        )
+        items = [s for s in segments if s.text.strip()]
+        if not items:
+            return {"text": "", "timestamp_range": None, "audio_end_seconds": total_end}
+
+        # Return all newly spoken text since since_seconds (or last 2 segments if full buffer)
+        chosen = items if since_seconds > 0 else items[-2:]
+        text = " ".join(s.text.strip() for s in chosen).strip()
+        ts_start = offset_base + chosen[0].start
+        ts_end = offset_base + chosen[-1].end
+        return {
+            "text": text,
+            "timestamp_range": f"{_format_mm_ss(ts_start)} - {_format_mm_ss(ts_end)}",
+            "audio_end_seconds": total_end,
+        }
+
+    @staticmethod
+    def _read_last_transcript_line(transcript_path: Path) -> tuple[str, str | None]:
+        if not transcript_path.exists():
+            return "", None
+        lines = [
+            ln.strip()
+            for ln in transcript_path.read_text(encoding="utf-8").splitlines()
+            if ln.strip() and not ln.startswith("#") and not ln.startswith("- **Recording") and not ln.startswith("- **Platform") and not ln.startswith("- **Audio") and not ln.startswith("- **Transcribed") and not ln.startswith("- **Started") and ln.strip() != "---"
+        ]
+        for ln in reversed(lines):
+            if "**[" in ln and ":**" in ln:
+                # Format: - **[00:12 - 00:18] Interviewer:** text
+                ts_part = ln.split("**[", 1)[1].split("]", 1)[0]
+                text_part = ln.split(":**", 1)[1].strip()
+                return text_part, ts_part
+            if ln.startswith("[") and "]:" in ln:
+                ts_part = ln[1:].split("]", 1)[0]
+                text_part = ln.split(":", 2)[-1].strip()
+                return text_part, ts_part
+            if ln.startswith("[") and "] " in ln and ":" in ln:
+                # Format: [00:12 - 00:18] Interviewer: text
+                ts_part = ln[1:].split("]", 1)[0]
+                text_part = ln.split("]", 1)[1].split(":", 1)[1].strip()
+                return text_part, ts_part
+        return "", None

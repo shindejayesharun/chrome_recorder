@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "LocalMeetRecorder",
   "version": "1.0.0",
-  "description": "Private local-first meeting recorder for Google Meet and Microsoft Teams Web. Saves audio directly to local Windows storage.",
+  "description": "Private local-first meeting recorder for Google Meet and Microsoft Teams Web. Saves audio and live transcripts directly to local Windows storage.",
   "permissions": [
     "tabCapture",
     "offscreen",
