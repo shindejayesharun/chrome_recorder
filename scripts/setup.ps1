@@ -31,22 +31,27 @@ if (-not (Test-Path $EnvFile) -and (Test-Path $EnvExample)) {
     Write-Host "Created backend\.env from .env.example"
 }
 
-# 3. Dashboard dependencies
+# 3. Dashboard dependencies & production build
 $NpmCmdObj = Get-Command npm.cmd -ErrorAction SilentlyContinue
 if (-not $NpmCmdObj) {
-    Write-Warning "Node.js / npm.cmd was not found on PATH. Install OpenJS.NodeJS.LTS before running the React dashboard."
+    Write-Warning "Node.js / npm.cmd was not found on PATH. Install OpenJS.NodeJS.LTS before building the React dashboard."
 } else {
-    Write-Host "Installing dashboard npm packages..."
+    Write-Host "Installing dashboard npm packages and building production bundle..."
     Push-Location $DashboardDir
     try {
         & $NpmCmdObj.Source install
+        & $NpmCmdObj.Source run build
     } finally {
         Pop-Location
     }
 }
 
+# 4. Install Windows Desktop & Start Menu shortcuts
+Write-Host "Creating Windows app shortcuts..."
+& (Join-Path $PSScriptRoot "install_windows_app.ps1")
+
 Write-Host ""
 Write-Host "Setup complete!" -ForegroundColor Green
 Write-Host "Next steps:"
-Write-Host "  1. Run .\scripts\start.ps1 to start backend (127.0.0.1:8000) and dashboard (127.0.0.1:5173)"
+Write-Host "  1. Double-click 'LocalMeetRecorder' on your Desktop or Start Menu (or run .\scripts\start.ps1)"
 Write-Host "  2. In Chrome -> chrome://extensions -> Developer mode -> Load unpacked -> select chrome-extension\"

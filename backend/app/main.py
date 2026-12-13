@@ -3,10 +3,12 @@
 import logging
 import re
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api.health import router as health_router
 from app.api.recordings import router as recordings_router
@@ -115,6 +117,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health_router)
     app.include_router(recordings_router)
     app.include_router(storage_router)
+
+    # Serve production React dashboard bundle if built (enables single-process Windows app)
+    dashboard_dist = Path(__file__).resolve().parents[2] / "dashboard" / "dist"
+    dashboard_index = dashboard_dist / "index.html"
+    assets_dir = dashboard_dist / "assets"
+    if dashboard_index.exists():
+        if assets_dir.exists():
+            app.mount("/assets", StaticFiles(directory=assets_dir), name="dashboard-assets")
+
+        @app.get("/", include_in_schema=False)
+        async def serve_dashboard_root():
+            return FileResponse(dashboard_index)
+
     return app
 
 

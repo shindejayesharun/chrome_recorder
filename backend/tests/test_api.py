@@ -20,6 +20,14 @@ def test_health_endpoint(client: TestClient, temp_settings: Settings):
     assert data["storage_dir"] == str(temp_settings.storage_dir)
 
 
+def test_dashboard_root_served_when_built(client: TestClient):
+    dist_index = Path(__file__).resolve().parents[2] / "dashboard" / "dist" / "index.html"
+    if dist_index.exists():
+        resp = client.get("/")
+        assert resp.status_code == 200
+        assert "LocalMeetRecorder" in resp.text
+
+
 def test_full_recording_lifecycle_and_streaming(
     client: TestClient, temp_settings: Settings
 ):

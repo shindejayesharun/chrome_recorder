@@ -26,10 +26,11 @@ npm run build
 
 ## 3. Chrome Extension Manual Verification (Developer Mode)
 
-1. Start local backend and dashboard:
+1. Start the Windows background tray app (or double-click the **LocalMeetRecorder** Desktop shortcut):
    ```powershell
-   .\scripts\start.ps1
+   powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1
    ```
+   *(For frontend Vite HMR development mode, run `.\scripts\start.ps1 -Dev`.)*
 2. Open `chrome://extensions/` in Google Chrome and enable **Developer mode**.
 3. Click **Load unpacked** and select `chrome-extension/`.
 4. Open a Google Meet or Microsoft Teams Web tab.
@@ -37,7 +38,7 @@ npm run build
    - Verify `Storage Backend: Connected`.
    - Click **Grant** next to `Microphone` if permission is needed and allow access.
    - Click **START RECORDING**, speak into your microphone while meeting audio plays, pause/resume, then click **STOP RECORDING**.
-6. Click **Open Recording Dashboard** (`http://127.0.0.1:5173`), play the saved `.webm` recording, test seek/volume/speed, rename, download, and delete.
+6. Click **Open Recording Dashboard** (`http://127.0.0.1:8000` in background app mode, or `http://127.0.0.1:5173` in `-Dev` mode), play the saved `.webm` recording, test seek/volume/speed, rename, download, and delete.
 
 ## 4. Recovery & Backup
 

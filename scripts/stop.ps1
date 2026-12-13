@@ -4,7 +4,7 @@ $PidFile = Join-Path $PSScriptRoot ".pids.json"
 
 if (Test-Path $PidFile) {
     $data = Get-Content -Path $PidFile -Raw | ConvertFrom-Json
-    foreach ($procId in @($data.backend_pid, $data.dashboard_pid)) {
+    foreach ($procId in @($data.tray_pid, $data.backend_pid, $data.dashboard_pid)) {
         if ($procId) {
             Write-Host "Stopping process tree PID $procId ..."
             taskkill /PID $procId /T /F | Out-Null

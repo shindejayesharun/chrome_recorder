@@ -1,5 +1,6 @@
 const BACKEND_URL = "http://127.0.0.1:8000";
-const DASHBOARD_URL = "http://127.0.0.1:5173";
+const DEV_DASHBOARD_URL = "http://127.0.0.1:5173";
+const APP_DASHBOARD_URL = "http://127.0.0.1:8000";
 
 const PLATFORM_LABELS = {
   google_meet: "Google Meet",
@@ -207,8 +208,16 @@ els.stopBtn.addEventListener("click", async () => {
   }
 });
 
-els.dashboardBtn.addEventListener("click", () => {
-  chrome.tabs.create({ url: DASHBOARD_URL });
+els.dashboardBtn.addEventListener("click", async () => {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 350);
+    await fetch(DEV_DASHBOARD_URL, { mode: "no-cors", signal: controller.signal });
+    clearTimeout(timer);
+    chrome.tabs.create({ url: DEV_DASHBOARD_URL });
+  } catch {
+    chrome.tabs.create({ url: APP_DASHBOARD_URL });
+  }
 });
 
 chrome.storage.onChanged.addListener((changes, areaName) => {

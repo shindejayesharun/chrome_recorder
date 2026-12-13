@@ -2,6 +2,7 @@
 
 import json
 import logging
+import sys
 from datetime import datetime, timezone
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -35,9 +36,11 @@ def configure_logging(log_file_path: Path, level: str = "INFO") -> None:
 
     formatter = JsonLineFormatter()
 
-    stream_handler = logging.StreamHandler()
-    stream_handler.setLevel(numeric_level)
-    stream_handler.setFormatter(formatter)
+    if sys.stderr is not None:
+        stream_handler = logging.StreamHandler()
+        stream_handler.setLevel(numeric_level)
+        stream_handler.setFormatter(formatter)
+        root_logger.addHandler(stream_handler)
 
     file_handler = RotatingFileHandler(
         log_file_path,
@@ -48,5 +51,4 @@ def configure_logging(log_file_path: Path, level: str = "INFO") -> None:
     file_handler.setLevel(numeric_level)
     file_handler.setFormatter(formatter)
 
-    root_logger.addHandler(stream_handler)
     root_logger.addHandler(file_handler)
