@@ -24,6 +24,7 @@ from app.database.models import (
 )
 from app.services.chunk_service import ChunkService
 from app.services.gdrive_service import GoogleDriveService
+from app.services.public_share_service import PublicShareService
 from app.services.storage_service import StorageService
 from app.services.transcript_service import TranscriptService
 from app.utils.file_utils import (
@@ -65,6 +66,7 @@ class RecordingService:
         chunks: ChunkService,
         transcripts: TranscriptService | None = None,
         gdrive: GoogleDriveService | None = None,
+        public_share: PublicShareService | None = None,
     ) -> None:
         self.settings = settings
         self.db = db
@@ -72,6 +74,7 @@ class RecordingService:
         self.chunks = chunks
         self.transcripts = transcripts
         self.gdrive = gdrive
+        self.public_share = public_share
 
     @staticmethod
     def _resolve_transcript_source(audio_mode: str, requested_source: str) -> str:
@@ -117,6 +120,9 @@ class RecordingService:
         gdrive_sync = bool(payload.gdrive_sync_enabled and transcript_enabled)
         gdrive_file_id: str | None = None
         gdrive_public_url: str | None = None
+        public_share = bool(payload.public_share_enabled and transcript_enabled)
+        public_share_token: str | None = None
+        public_share_url: str | None = None
 
         if transcript_enabled and self.transcripts is not None:
             t_path = self.transcripts.initialize_transcript_file(
@@ -136,10 +142,28 @@ class RecordingService:
                     ch if ch.isalnum() or ch in (" ", "_", "-") else "_" for ch in title
                 ).strip() or recording_id
                 drive_name = f"{safe_base}_{recording_id}_transcript.{transcript_fmt}"
-                gdrive_file_id, gdrive_public_url = await asyncio.to_thread(
-                    self.gdrive.create_public_transcript_file, t_path, drive_name
+                status_info = self.gdrive.get_status()
+                if status_info.get("sync_mode") == "desktop_folder" and status_info.get(
+                    "desktop_folder_path"
+                ):
+                    await asyncio.to_thread(
+                        self.gdrive.mirror_transcript_to_desktop_folder,
+                        t_path,
+                        drive_name,
+                    )
+                    self.transcripts.attach_desktop_mirror(recording_id, drive_name)
+                    gdrive_public_url = status_info.get("shared_folder_url")
+                else:
+                    gdrive_file_id, gdrive_public_url = await asyncio.to_thread(
+                        self.gdrive.create_public_transcript_file, t_path, drive_name
+                    )
+                    self.transcripts.attach_gdrive_file(recording_id, gdrive_file_id)
+
+            if public_share and self.public_share is not None:
+                public_share_token = self.public_share.generate_share_token()
+                public_share_url = await asyncio.to_thread(
+                    self.public_share.build_public_url, public_share_token
                 )
-                self.transcripts.attach_gdrive_file(recording_id, gdrive_file_id)
 
         async with self.db.connection() as conn:
             await conn.execute(
@@ -149,8 +173,9 @@ class RecordingService:
                     duration_seconds, file_size_bytes, status, session_token_hash,
                     transcript_enabled, transcript_source, transcript_format,
                     transcript_path, transcript_status,
-                    gdrive_sync_enabled, gdrive_file_id, gdrive_public_url, created_at
-                ) VALUES (?, ?, ?, ?, ?, 0, 0, 'recording', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                    gdrive_sync_enabled, gdrive_file_id, gdrive_public_url,
+                    public_share_enabled, public_share_token, public_share_url, created_at
+                ) VALUES (?, ?, ?, ?, ?, 0, 0, 'recording', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                 """,
                 (
                     recording_id,
@@ -167,13 +192,16 @@ class RecordingService:
                     1 if gdrive_sync else 0,
                     gdrive_file_id,
                     gdrive_public_url,
+                    1 if public_share else 0,
+                    public_share_token,
+                    public_share_url,
                     created_at,
                 ),
             )
             await conn.commit()
 
         logger.info(
-            "Started recording session: recording_id=%s platform=%s mode=%s transcript=%s(%s.%s) gdrive=%s",
+            "Started recording session: recording_id=%s platform=%s mode=%s transcript=%s(%s.%s) gdrive=%s share=%s",
             recording_id,
             platform,
             audio_mode,
@@ -181,6 +209,7 @@ class RecordingService:
             transcript_source,
             transcript_fmt,
             gdrive_sync,
+            public_share,
         )
         return StartRecordingResponse(
             recording_id=recording_id,
@@ -194,6 +223,8 @@ class RecordingService:
             gdrive_sync_enabled=gdrive_sync,
             gdrive_file_id=gdrive_file_id,
             gdrive_public_url=gdrive_public_url,
+            public_share_enabled=public_share,
+            public_share_url=public_share_url,
             message="Recording session started",
         )
 
@@ -361,6 +392,7 @@ class RecordingService:
                         transcript_status=rec["transcript_status"],
                         gdrive_file_id=rec["gdrive_file_id"],
                         gdrive_public_url=rec["gdrive_public_url"],
+                        public_share_url=rec["public_share_url"],
                         message="Recording already finalized",
                     )
 
@@ -539,6 +571,7 @@ class RecordingService:
             transcript_status=transcript_status,
             gdrive_file_id=rec["gdrive_file_id"],
             gdrive_public_url=rec["gdrive_public_url"],
+            public_share_url=rec["public_share_url"],
             message="Recording finalized successfully",
         )
 
@@ -761,6 +794,46 @@ class RecordingService:
         )
         return await self.get_transcript(recording_id)
 
+    async def enable_public_share(self, recording_id: str) -> RecordingItem:
+        if self.public_share is None:
+            raise RuntimeError("Public share service is not configured.")
+        item = await self.get_recording(recording_id)
+        if not item.transcript_path or not Path(item.transcript_path).exists():
+            raise ValidationError("Generate a transcript before sharing it publicly.")
+        token = self.public_share.generate_share_token()
+        url = await asyncio.to_thread(self.public_share.build_public_url, token)
+        async with self.db.connection() as conn:
+            await conn.execute(
+                """
+                UPDATE recordings
+                SET public_share_enabled = 1,
+                    public_share_token = ?,
+                    public_share_url = ?
+                WHERE id = ?;
+                """,
+                (token, url, recording_id),
+            )
+            await conn.commit()
+        return await self.get_recording(recording_id)
+
+    async def revoke_public_share(self, recording_id: str) -> RecordingItem:
+        validate_recording_id(recording_id)
+        async with self.db.connection() as conn:
+            cursor = await conn.execute(
+                """
+                UPDATE recordings
+                SET public_share_enabled = 0,
+                    public_share_token = NULL,
+                    public_share_url = NULL
+                WHERE id = ?;
+                """,
+                (recording_id,),
+            )
+            if cursor.rowcount == 0:
+                raise LookupError(f"Recording '{recording_id}' not found.")
+            await conn.commit()
+        return await self.get_recording(recording_id)
+
     async def rename_recording(
         self, recording_id: str, new_title: str
     ) -> RecordingItem:
@@ -850,6 +923,8 @@ class RecordingService:
             gdrive_sync_enabled=bool(row["gdrive_sync_enabled"]),
             gdrive_file_id=row["gdrive_file_id"],
             gdrive_public_url=row["gdrive_public_url"],
+            public_share_enabled=bool(row["public_share_enabled"]),
+            public_share_url=row["public_share_url"],
             created_at=row["created_at"],
             completed_at=row["completed_at"],
         )

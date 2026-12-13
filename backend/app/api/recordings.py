@@ -274,6 +274,22 @@ async def download_recording_transcript(
     return FileResponse(path=file_path, media_type=media_type, filename=file_name)
 
 
+@router.post("/{recording_id}/share/enable", response_model=RecordingItem)
+async def enable_public_transcript_share(
+    recording_id: str,
+    service: RecordingService = Depends(get_recording_service),
+) -> RecordingItem:
+    return await service.enable_public_share(recording_id)
+
+
+@router.post("/{recording_id}/share/revoke", response_model=RecordingItem)
+async def revoke_public_transcript_share(
+    recording_id: str,
+    service: RecordingService = Depends(get_recording_service),
+) -> RecordingItem:
+    return await service.revoke_public_share(recording_id)
+
+
 @router.patch("/{recording_id}", response_model=RecordingItem)
 async def rename_recording(
     recording_id: str,

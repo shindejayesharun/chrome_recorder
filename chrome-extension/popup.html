@@ -69,18 +69,30 @@
           <option value="txt">.txt (Text)</option>
         </select>
       </div>
+      <label class="checkbox-row" for="publicShareCheck">
+        <input id="publicShareCheck" type="checkbox" />
+        <span>Live Public Transcript URL (Auto-Updating Link)</span>
+      </label>
       <label class="checkbox-row" for="gdriveSyncCheck">
         <input id="gdriveSyncCheck" type="checkbox" />
-        <span>Live Transcript on Google Drive</span>
+        <span>Sync Live File to Google Drive Folder</span>
       </label>
       <div class="drive-hint-row">
-        <span id="gdriveStatusHint" class="drive-hint">Checking Google Drive...</span>
+        <span id="gdriveStatusHint" class="drive-hint">Checking sharing status...</span>
         <button id="openDriveSetupBtn" class="link-btn hidden" type="button">Setup</button>
       </div>
     </section>
 
+    <section id="publicLinkBox" class="drive-link-box hidden">
+      <div class="drive-link-label">Live Public Transcript URL (Updates every 2s)</div>
+      <div class="drive-link-row">
+        <input id="publicUrlInput" type="text" readonly />
+        <button id="copyPublicUrlBtn" class="btn btn-primary btn-xs" type="button">Copy</button>
+      </div>
+    </section>
+
     <section id="gdriveLinkBox" class="drive-link-box hidden">
-      <div class="drive-link-label">Live Google Drive Public URL</div>
+      <div class="drive-link-label">Google Drive Folder / File URL</div>
       <div class="drive-link-row">
         <input id="gdriveUrlInput" type="text" readonly />
         <button id="copyGdriveUrlBtn" class="btn btn-primary btn-xs" type="button">Copy</button>

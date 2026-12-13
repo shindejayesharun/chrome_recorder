@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 import re
 import threading
 from pathlib import Path
@@ -89,21 +90,102 @@ class GoogleDriveService:
             )
         return build("drive", "v3", credentials=creds, cache_discovery=False)
 
+    @staticmethod
+    def detect_drive_desktop_root() -> str | None:
+        for candidate in (Path("G:/My Drive"), Path("D:/My Drive")):
+            if candidate.exists() and candidate.is_dir():
+                return str(candidate)
+        return None
+
     def get_status(self) -> dict:
         cfg = self._load_config()
         creds = self._load_credentials()
         has_client = bool(cfg.get("client_id") and cfg.get("client_secret"))
         connected = creds is not None
         folder_id = cfg.get("folder_id")
+        desktop_folder = cfg.get("desktop_folder_path")
+        desktop_ready = bool(desktop_folder and Path(desktop_folder).exists())
+        oauth_ready = bool(connected and folder_id)
+        sync_mode = cfg.get("sync_mode") or ("oauth_api" if oauth_ready else "desktop_folder")
         return {
+            "sync_mode": sync_mode,
+            "desktop_folder_path": desktop_folder,
+            "shared_folder_url": cfg.get("shared_folder_url"),
+            "detected_drive_desktop_root": self.detect_drive_desktop_root(),
             "credentials_configured": has_client,
             "connected": connected,
-            "ready_for_sync": bool(connected and folder_id),
+            "ready_for_sync": desktop_ready or oauth_ready,
             "user_email": cfg.get("user_email"),
             "folder_id": folder_id,
-            "folder_name": cfg.get("folder_name"),
-            "folder_url": cfg.get("folder_url"),
+            "folder_name": (
+                Path(desktop_folder).name
+                if desktop_ready and sync_mode == "desktop_folder"
+                else cfg.get("folder_name")
+            ),
+            "folder_url": cfg.get("shared_folder_url") or cfg.get("folder_url"),
         }
+
+    def configure_desktop_folder(
+        self, folder_path: str, shared_folder_url: str | None = None
+    ) -> dict:
+        """Configure one-time Google Drive Desktop synced local folder (no Cloud Console required)."""
+        cleaned = (folder_path or "").strip()
+        if not cleaned:
+            raise ValidationError("Synced folder path cannot be empty.")
+        target = Path(cleaned).expanduser()
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+            probe = target / ".lmr_write_probe"
+            probe.write_text("ok", encoding="utf-8")
+            probe.unlink(missing_ok=True)
+        except OSError as exc:
+            raise ValidationError(
+                f"Cannot write to folder '{target}': {exc}"
+            ) from exc
+
+        cleaned_url = (shared_folder_url or "").strip() or None
+        if cleaned_url and not (
+            cleaned_url.startswith("https://") or cleaned_url.startswith("http://")
+        ):
+            raise ValidationError("Shared folder URL must start with https:// or http://.")
+
+        cfg = self._load_config()
+        cfg["sync_mode"] = "desktop_folder"
+        cfg["desktop_folder_path"] = str(target)
+        if cleaned_url is not None:
+            cfg["shared_folder_url"] = cleaned_url
+        else:
+            cfg.pop("shared_folder_url", None)
+        self._save_config(cfg)
+        return self.get_status()
+
+    def clear_desktop_folder(self) -> dict:
+        cfg = self._load_config()
+        cfg.pop("desktop_folder_path", None)
+        cfg.pop("shared_folder_url", None)
+        if cfg.get("sync_mode") == "desktop_folder":
+            cfg.pop("sync_mode", None)
+        self._save_config(cfg)
+        return self.get_status()
+
+    def mirror_transcript_to_desktop_folder(
+        self, local_path: Path, display_name: str
+    ) -> Path | None:
+        """Write/update transcript inside Google Drive Desktop synced folder for live auto-sync."""
+        cfg = self._load_config()
+        desktop_folder = cfg.get("desktop_folder_path")
+        if not desktop_folder or not local_path.exists():
+            return None
+        folder = Path(desktop_folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        safe_name = re.sub(r'[<>:"/\\|?*]+', "_", display_name).strip() or local_path.name
+        dest = folder / safe_name
+        part = folder / f".{safe_name}.part"
+        data = local_path.read_bytes()
+        with self._io_lock:
+            part.write_bytes(data)
+            os.replace(part, dest)
+        return dest
 
     def save_oauth_client(
         self,

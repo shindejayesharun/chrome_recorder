@@ -475,3 +475,97 @@ def test_gdrive_status_credentials_and_live_sync_public_url(
         == "https://drive.google.com/file/d/drv_file_999/view?usp=sharing"
     )
     assert any(fid == "drv_file_999" and ok for fid, ok in updates_called)
+
+
+def test_desktop_drive_folder_sync_and_isolated_public_share(
+    client: TestClient, tmp_path: Path, monkeypatch
+):
+    # 1. Configure Google Drive Desktop folder (no Cloud Console needed)
+    sync_dir = tmp_path / "MyDrive" / "Transcripts"
+    cfg_resp = client.post(
+        "/api/gdrive/desktop-folder",
+        json={
+            "folder_path": str(sync_dir),
+            "shared_folder_url": "https://drive.google.com/drive/folders/sharedFolder123",
+        },
+    )
+    assert cfg_resp.status_code == 200
+    cfg_data = cfg_resp.json()
+    assert cfg_data["ready_for_sync"] is True
+    assert cfg_data["sync_mode"] == "desktop_folder"
+
+    # Mock cloudflared tunnel URL creation while using real isolated FastAPI transcript app
+    share_svc = client.app.state.public_share_service
+    monkeypatch.setattr(
+        share_svc,
+        "ensure_tunnel_started",
+        lambda timeout_seconds=12.0: "https://test-live.trycloudflare.com",
+    )
+
+    start_resp = client.post(
+        "/api/recordings/start",
+        json={
+            "meeting_title": "Public Live Test",
+            "platform": "google_meet",
+            "audio_mode": "both",
+            "transcript_enabled": True,
+            "transcript_source": "interviewer",
+            "transcript_format": "md",
+            "gdrive_sync_enabled": True,
+            "public_share_enabled": True,
+        },
+    )
+    assert start_resp.status_code == 201
+    start_data = start_resp.json()
+    rec_id = start_data["recording_id"]
+    token = start_data["recording_token"]
+
+    assert start_data["gdrive_public_url"] == "https://drive.google.com/drive/folders/sharedFolder123"
+    assert start_data["public_share_url"].startswith("https://test-live.trycloudflare.com/t/")
+    share_token = start_data["public_share_url"].rsplit("/", 1)[-1]
+
+    # Verify transcript file was mirrored immediately into Drive Desktop folder
+    mirrored_files = list(sync_dir.glob(f"*{rec_id}_transcript.md"))
+    assert len(mirrored_files) == 1
+    assert "Public Live Test" in mirrored_files[0].read_text(encoding="utf-8")
+
+    # Verify isolated read-only app serves ONLY tokenized transcript and hides private APIs
+    isolated_client = TestClient(share_svc._create_isolated_app())
+    assert isolated_client.get("/").status_code == 404
+    assert isolated_client.get("/api/recordings").status_code == 404
+    assert isolated_client.get("/t/wrong-token").status_code == 404
+
+    view_resp = isolated_client.get(f"/t/{share_token}")
+    assert view_resp.status_code == 200
+    assert "Public Live Test" in view_resp.text
+
+    raw_resp = isolated_client.get(f"/t/{share_token}/raw")
+    assert raw_resp.status_code == 200
+    assert "Public Live Test" in raw_resp.json()["content"]
+
+    dl_resp = isolated_client.get(f"/t/{share_token}/download")
+    assert dl_resp.status_code == 200
+    assert "Public Live Test" in dl_resp.text
+
+    # Revoking link immediately invalidates the public URL
+    revoke_resp = client.post(f"/api/recordings/{rec_id}/share/revoke")
+    assert revoke_resp.status_code == 200
+    assert revoke_resp.json()["public_share_url"] is None
+    assert isolated_client.get(f"/t/{share_token}/raw").status_code == 404
+
+    client.post(
+        f"/api/recordings/{rec_id}/chunks",
+        headers={
+            "X-Chunk-Sequence": "1",
+            "X-Audio-Track": "interviewer",
+            "X-Recording-Token": token,
+        },
+        content=SAMPLE_CHUNK_1,
+    )
+    assert (
+        client.post(
+            f"/api/recordings/{rec_id}/stop",
+            headers={"X-Recording-Token": token},
+        ).status_code
+        == 200
+    )

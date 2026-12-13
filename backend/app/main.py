@@ -19,6 +19,7 @@ from app.database.connection import DatabaseManager
 from app.logging_config import configure_logging
 from app.services.chunk_service import ChunkService
 from app.services.gdrive_service import GoogleDriveService
+from app.services.public_share_service import PublicShareService
 from app.services.recording_service import RecordingService, UnauthorizedRecordingError
 from app.services.storage_service import InsufficientStorageError, StorageService
 from app.services.transcript_service import TranscriptService
@@ -38,6 +39,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     storage_service = StorageService(resolved_settings, db)
     chunk_service = ChunkService(resolved_settings, db, storage_service)
     gdrive_service = GoogleDriveService(resolved_settings)
+    public_share_service = PublicShareService(resolved_settings, db)
     transcript_service = TranscriptService(resolved_settings, db, gdrive_service)
     recording_service = RecordingService(
         resolved_settings,
@@ -46,6 +48,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         chunk_service,
         transcript_service,
         gdrive_service,
+        public_share_service,
     )
 
     @asynccontextmanager
@@ -57,6 +60,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             resolved_settings.storage_dir,
         )
         yield
+        public_share_service.shutdown()
         logger.info("LocalMeetRecorder backend shutting down")
 
     app = FastAPI(
@@ -71,6 +75,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.storage_service = storage_service
     app.state.chunk_service = chunk_service
     app.state.gdrive_service = gdrive_service
+    app.state.public_share_service = public_share_service
     app.state.transcript_service = transcript_service
     app.state.recording_service = recording_service
 

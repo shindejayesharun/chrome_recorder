@@ -36,6 +36,7 @@ class _RuntimeTranscriptSession:
     transcript_path: Path
     stream_path: Path
     gdrive_file_id: str | None = None
+    desktop_mirror_name: str | None = None
     last_sequence: int = 0
     committed_seconds: float = 0.0
     context_tail: str = ""
@@ -178,6 +179,11 @@ class TranscriptService:
         if session is not None:
             session.gdrive_file_id = gdrive_file_id
 
+    def attach_desktop_mirror(self, recording_id: str, display_name: str) -> None:
+        session = self._sessions.get(recording_id)
+        if session is not None:
+            session.desktop_mirror_name = display_name
+
     def schedule_chunk_transcription(
         self,
         recording_id: str,
@@ -237,25 +243,45 @@ class TranscriptService:
                     with session.transcript_path.open("a", encoding="utf-8") as out:
                         out.write("\n".join(lines) + "\n")
                         out.flush()
-                    if session.gdrive_file_id and self.gdrive is not None:
-                        try:
-                            await asyncio.to_thread(
-                                self.gdrive.update_transcript_file,
-                                session.gdrive_file_id,
-                                session.transcript_path,
-                            )
-                        except Exception as g_exc:
-                            logger.warning(
-                                "Live Google Drive sync warning: recording_id=%s err=%s",
-                                session.recording_id,
-                                g_exc,
-                            )
+                    await self._sync_external_mirrors(session)
             except Exception as exc:
                 logger.warning(
                     "Runtime transcription warning: recording_id=%s seq=%d err=%s",
                     session.recording_id,
                     sequence_number,
                     exc,
+                )
+
+    async def _sync_external_mirrors(
+        self, session: _RuntimeTranscriptSession
+    ) -> None:
+        if self.gdrive is None:
+            return
+        if session.desktop_mirror_name:
+            try:
+                await asyncio.to_thread(
+                    self.gdrive.mirror_transcript_to_desktop_folder,
+                    session.transcript_path,
+                    session.desktop_mirror_name,
+                )
+            except Exception as d_exc:
+                logger.warning(
+                    "Drive Desktop folder mirror warning: recording_id=%s err=%s",
+                    session.recording_id,
+                    d_exc,
+                )
+        if session.gdrive_file_id:
+            try:
+                await asyncio.to_thread(
+                    self.gdrive.update_transcript_file,
+                    session.gdrive_file_id,
+                    session.transcript_path,
+                )
+            except Exception as g_exc:
+                logger.warning(
+                    "Live Google Drive sync warning: recording_id=%s err=%s",
+                    session.recording_id,
+                    g_exc,
                 )
 
     def _decode_audio_slice(
@@ -426,19 +452,7 @@ class TranscriptService:
                 "Final transcript flush warning for %s: %s", recording_id, exc
             )
 
-        if session.gdrive_file_id and self.gdrive is not None:
-            try:
-                await asyncio.to_thread(
-                    self.gdrive.update_transcript_file,
-                    session.gdrive_file_id,
-                    session.transcript_path,
-                )
-            except Exception as g_exc:
-                logger.warning(
-                    "Final Google Drive transcript sync failed for %s: %s",
-                    recording_id,
-                    g_exc,
-                )
+        await self._sync_external_mirrors(session)
 
         status = "completed" if session.transcript_path.exists() else "error"
         async with self.db.connection() as conn:

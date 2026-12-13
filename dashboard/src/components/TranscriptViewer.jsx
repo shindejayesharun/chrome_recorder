@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import {
+  enablePublicShare,
   fetchTranscript,
   generateTranscript,
   getTranscriptDownloadUrl,
+  revokePublicShare,
 } from "../services/api";
 import { TRACK_LABELS } from "../utils/formatters";
 
@@ -52,7 +54,35 @@ export function TranscriptViewer({ recording, onClose, onGenerated }) {
     loadTranscript();
     if (recording.status === "recording" || recording.transcript_status === "active") {
       const id = setInterval(loadTranscript, 2500);
-      return () => clearInterval(id);
+      const [copiedUrl, setCopiedUrl] = useState(false);
+
+  const handleEnableShare = async () => {
+    try {
+      setGenerating(true);
+      setError("");
+      await enablePublicShare(recording.id);
+      if (onGenerated) onGenerated();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleRevokeShare = async () => {
+    try {
+      setGenerating(true);
+      setError("");
+      await revokePublicShare(recording.id);
+      if (onGenerated) onGenerated();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  return () => clearInterval(id);
     }
   }, [recording?.id, recording?.status, recording?.transcript_status]);
 
@@ -64,6 +94,34 @@ export function TranscriptViewer({ recording, onClose, onGenerated }) {
       setError("");
       const res = await generateTranscript(recording.id, source, format);
       setData(res);
+      if (onGenerated) onGenerated();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const [copiedUrl, setCopiedUrl] = useState(false);
+
+  const handleEnableShare = async () => {
+    try {
+      setGenerating(true);
+      setError("");
+      await enablePublicShare(recording.id);
+      if (onGenerated) onGenerated();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleRevokeShare = async () => {
+    try {
+      setGenerating(true);
+      setError("");
+      await revokePublicShare(recording.id);
       if (onGenerated) onGenerated();
     } catch (err) {
       setError(err.message);
@@ -132,6 +190,49 @@ export function TranscriptViewer({ recording, onClose, onGenerated }) {
             >
               Download .{data.format}
             </a>
+          )}
+
+          {recording.public_share_url ? (
+            <>
+              <button
+                className="btn btn-primary"
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(recording.public_share_url);
+                  setCopiedUrl(true);
+                  setTimeout(() => setCopiedUrl(false), 1500);
+                }}
+              >
+                {copiedUrl ? "Copied Live URL!" : "Copy Live URL"}
+              </button>
+              <a
+                className="btn btn-outline"
+                href={recording.public_share_url}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Open Live
+              </a>
+              <button
+                className="btn btn-danger"
+                type="button"
+                disabled={generating}
+                onClick={handleRevokeShare}
+              >
+                Revoke Link
+              </button>
+            </>
+          ) : (
+            data?.file_name && (
+              <button
+                className="btn btn-outline"
+                type="button"
+                disabled={generating}
+                onClick={handleEnableShare}
+              >
+                Share Public Live URL
+              </button>
+            )
           )}
 
           {recording.gdrive_public_url && (

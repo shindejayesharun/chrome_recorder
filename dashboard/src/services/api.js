@@ -129,3 +129,31 @@ export function createDriveFolder(folderName) {
     body: JSON.stringify({ folder_name: folderName }),
   });
 }
+
+export function saveDesktopDriveFolder(folderPath, sharedFolderUrl = "") {
+  return requestJson("/api/gdrive/desktop-folder", {
+    method: "POST",
+    body: JSON.stringify({
+      folder_path: folderPath,
+      shared_folder_url: sharedFolderUrl || null,
+    }),
+  });
+}
+
+export function clearDesktopDriveFolder() {
+  return requestJson("/api/gdrive/desktop-folder", { method: "DELETE" });
+}
+
+export function enablePublicShare(recordingId) {
+  return requestJson(
+    `/api/recordings/${encodeURIComponent(recordingId)}/share/enable`,
+    { method: "POST" }
+  );
+}
+
+export function revokePublicShare(recordingId) {
+  return requestJson(
+    `/api/recordings/${encodeURIComponent(recordingId)}/share/revoke`,
+    { method: "POST" }
+  );
+}

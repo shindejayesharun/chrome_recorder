@@ -30,6 +30,7 @@ class Settings(BaseSettings):
 
     host: str = "127.0.0.1"
     port: int = 8000
+    public_share_port: int = 8010
 
     storage_dir: Path = default_storage_directory()
 

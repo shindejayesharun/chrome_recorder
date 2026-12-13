@@ -5,10 +5,16 @@ import asyncio
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
-from app.api.deps import get_gdrive_service
+from app.api.deps import get_gdrive_service, get_public_share_service
 from app.services.gdrive_service import GoogleDriveService
+from app.services.public_share_service import PublicShareService
 
 router = APIRouter(prefix="/api/gdrive", tags=["google-drive"])
+
+
+class DesktopFolderConfigRequest(BaseModel):
+    folder_path: str
+    shared_folder_url: str | None = None
 
 
 class DriveCredentialsRequest(BaseModel):
@@ -28,8 +34,29 @@ class DriveFolderCreateRequest(BaseModel):
 @router.get("/status")
 async def gdrive_status(
     gdrive: GoogleDriveService = Depends(get_gdrive_service),
+    share: PublicShareService = Depends(get_public_share_service),
 ) -> dict:
-    return gdrive.get_status()
+    status = gdrive.get_status()
+    status["public_share"] = share.get_status()
+    return status
+
+
+@router.post("/desktop-folder")
+async def configure_desktop_folder(
+    payload: DesktopFolderConfigRequest,
+    gdrive: GoogleDriveService = Depends(get_gdrive_service),
+) -> dict:
+    return gdrive.configure_desktop_folder(
+        folder_path=payload.folder_path,
+        shared_folder_url=payload.shared_folder_url,
+    )
+
+
+@router.delete("/desktop-folder")
+async def clear_desktop_folder(
+    gdrive: GoogleDriveService = Depends(get_gdrive_service),
+) -> dict:
+    return gdrive.clear_desktop_folder()
 
 
 @router.post("/credentials")

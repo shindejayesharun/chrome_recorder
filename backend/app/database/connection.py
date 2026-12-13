@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS recordings (
     gdrive_sync_enabled INTEGER NOT NULL DEFAULT 0,
     gdrive_file_id TEXT,
     gdrive_public_url TEXT,
+    public_share_enabled INTEGER NOT NULL DEFAULT 0,
+    public_share_token TEXT,
+    public_share_url TEXT,
     created_at TEXT NOT NULL,
     completed_at TEXT
 );
@@ -125,6 +128,9 @@ class DatabaseManager:
             "gdrive_sync_enabled": "INTEGER NOT NULL DEFAULT 0",
             "gdrive_file_id": "TEXT",
             "gdrive_public_url": "TEXT",
+            "public_share_enabled": "INTEGER NOT NULL DEFAULT 0",
+            "public_share_token": "TEXT",
+            "public_share_url": "TEXT",
         }
         for col, col_def in additions.items():
             if col not in existing:

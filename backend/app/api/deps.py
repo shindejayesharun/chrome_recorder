@@ -6,6 +6,7 @@ from app.config import Settings
 from app.database.connection import DatabaseManager
 from app.services.chunk_service import ChunkService
 from app.services.gdrive_service import GoogleDriveService
+from app.services.public_share_service import PublicShareService
 from app.services.recording_service import RecordingService
 from app.services.storage_service import StorageService
 from app.services.transcript_service import TranscriptService
@@ -33,6 +34,10 @@ def get_transcript_service(request: Request) -> TranscriptService:
 
 def get_gdrive_service(request: Request) -> GoogleDriveService:
     return request.app.state.gdrive_service
+
+
+def get_public_share_service(request: Request) -> PublicShareService:
+    return request.app.state.public_share_service
 
 
 def get_recording_service(request: Request) -> RecordingService:

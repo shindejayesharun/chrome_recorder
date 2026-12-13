@@ -181,6 +181,26 @@ export function RecordingTable({
                       </button>
                     )}
 
+                    {rec.public_share_url && (
+                      <>
+                        <button
+                          className="btn btn-primary btn-sm"
+                          type="button"
+                          onClick={() => copyDriveUrl(`pub_${rec.id}`, rec.public_share_url)}
+                        >
+                          {copiedId === `pub_${rec.id}` ? "Copied Live URL!" : "Copy Live URL"}
+                        </button>
+                        <a
+                          className="btn btn-outline btn-sm"
+                          href={rec.public_share_url}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          Open Live
+                        </a>
+                      </>
+                    )}
+
                     {rec.gdrive_public_url && (
                       <>
                         <button

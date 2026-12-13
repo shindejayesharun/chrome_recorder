@@ -32,6 +32,7 @@ class StartRecordingRequest(BaseModel):
     transcript_source: str = Field(default="interviewer")
     transcript_format: str = Field(default="md")
     gdrive_sync_enabled: bool = Field(default=False)
+    public_share_enabled: bool = Field(default=False)
 
 
 class StartRecordingResponse(BaseModel):
@@ -46,6 +47,8 @@ class StartRecordingResponse(BaseModel):
     gdrive_sync_enabled: bool = False
     gdrive_file_id: str | None = None
     gdrive_public_url: str | None = None
+    public_share_enabled: bool = False
+    public_share_url: str | None = None
     message: str
 
 
@@ -74,6 +77,7 @@ class StopRecordingResponse(BaseModel):
     transcript_status: str = "disabled"
     gdrive_file_id: str | None = None
     gdrive_public_url: str | None = None
+    public_share_url: str | None = None
     message: str
 
 
@@ -109,6 +113,8 @@ class RecordingItem(BaseModel):
     gdrive_sync_enabled: bool = False
     gdrive_file_id: str | None = None
     gdrive_public_url: str | None = None
+    public_share_enabled: bool = False
+    public_share_url: str | None = None
     created_at: str
     completed_at: str | None = None
 

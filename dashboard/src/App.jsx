@@ -131,7 +131,12 @@ export default function App() {
       />
 
       <TranscriptViewer
-        recording={transcriptRecording}
+        recording={
+          transcriptRecording
+            ? recordings.find((r) => r.id === transcriptRecording.id) ||
+              transcriptRecording
+            : null
+        }
         onClose={() => setTranscriptRecording(null)}
         onGenerated={refresh}
       />
