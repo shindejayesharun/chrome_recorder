@@ -1,5 +1,6 @@
 """Recording lifecycle, multi-track finalization, recovery, and library management service."""
 
+import asyncio
 import logging
 import os
 import secrets
@@ -22,6 +23,7 @@ from app.database.models import (
     TranscriptResponse,
 )
 from app.services.chunk_service import ChunkService
+from app.services.gdrive_service import GoogleDriveService
 from app.services.storage_service import StorageService
 from app.services.transcript_service import TranscriptService
 from app.utils.file_utils import (
@@ -62,12 +64,14 @@ class RecordingService:
         storage: StorageService,
         chunks: ChunkService,
         transcripts: TranscriptService | None = None,
+        gdrive: GoogleDriveService | None = None,
     ) -> None:
         self.settings = settings
         self.db = db
         self.storage = storage
         self.chunks = chunks
         self.transcripts = transcripts
+        self.gdrive = gdrive
 
     @staticmethod
     def _resolve_transcript_source(audio_mode: str, requested_source: str) -> str:
@@ -110,6 +114,10 @@ class RecordingService:
 
         transcript_path_str: str | None = None
         transcript_status = "disabled"
+        gdrive_sync = bool(payload.gdrive_sync_enabled and transcript_enabled)
+        gdrive_file_id: str | None = None
+        gdrive_public_url: str | None = None
+
         if transcript_enabled and self.transcripts is not None:
             t_path = self.transcripts.initialize_transcript_file(
                 recording_id=recording_id,
@@ -123,6 +131,16 @@ class RecordingService:
             transcript_path_str = str(t_path)
             transcript_status = "active"
 
+            if gdrive_sync and self.gdrive is not None:
+                safe_base = "".join(
+                    ch if ch.isalnum() or ch in (" ", "_", "-") else "_" for ch in title
+                ).strip() or recording_id
+                drive_name = f"{safe_base}_{recording_id}_transcript.{transcript_fmt}"
+                gdrive_file_id, gdrive_public_url = await asyncio.to_thread(
+                    self.gdrive.create_public_transcript_file, t_path, drive_name
+                )
+                self.transcripts.attach_gdrive_file(recording_id, gdrive_file_id)
+
         async with self.db.connection() as conn:
             await conn.execute(
                 """
@@ -130,8 +148,9 @@ class RecordingService:
                     id, meeting_title, platform, audio_format, audio_mode,
                     duration_seconds, file_size_bytes, status, session_token_hash,
                     transcript_enabled, transcript_source, transcript_format,
-                    transcript_path, transcript_status, created_at
-                ) VALUES (?, ?, ?, ?, ?, 0, 0, 'recording', ?, ?, ?, ?, ?, ?, ?);
+                    transcript_path, transcript_status,
+                    gdrive_sync_enabled, gdrive_file_id, gdrive_public_url, created_at
+                ) VALUES (?, ?, ?, ?, ?, 0, 0, 'recording', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                 """,
                 (
                     recording_id,
@@ -145,19 +164,23 @@ class RecordingService:
                     transcript_fmt,
                     transcript_path_str,
                     transcript_status,
+                    1 if gdrive_sync else 0,
+                    gdrive_file_id,
+                    gdrive_public_url,
                     created_at,
                 ),
             )
             await conn.commit()
 
         logger.info(
-            "Started recording session: recording_id=%s platform=%s mode=%s transcript=%s(%s.%s)",
+            "Started recording session: recording_id=%s platform=%s mode=%s transcript=%s(%s.%s) gdrive=%s",
             recording_id,
             platform,
             audio_mode,
             transcript_enabled,
             transcript_source,
             transcript_fmt,
+            gdrive_sync,
         )
         return StartRecordingResponse(
             recording_id=recording_id,
@@ -168,6 +191,9 @@ class RecordingService:
             transcript_source=transcript_source,
             transcript_format=transcript_fmt,
             transcript_path=transcript_path_str,
+            gdrive_sync_enabled=gdrive_sync,
+            gdrive_file_id=gdrive_file_id,
+            gdrive_public_url=gdrive_public_url,
             message="Recording session started",
         )
 
@@ -333,6 +359,8 @@ class RecordingService:
                         tracks=tracks,
                         transcript_path=rec["transcript_path"],
                         transcript_status=rec["transcript_status"],
+                        gdrive_file_id=rec["gdrive_file_id"],
+                        gdrive_public_url=rec["gdrive_public_url"],
                         message="Recording already finalized",
                     )
 
@@ -509,6 +537,8 @@ class RecordingService:
             tracks=finalized_tracks,
             transcript_path=rec["transcript_path"],
             transcript_status=transcript_status,
+            gdrive_file_id=rec["gdrive_file_id"],
+            gdrive_public_url=rec["gdrive_public_url"],
             message="Recording finalized successfully",
         )
 
@@ -817,6 +847,9 @@ class RecordingService:
             transcript_path=t_path,
             transcript_status=row["transcript_status"],
             transcript_available=t_avail,
+            gdrive_sync_enabled=bool(row["gdrive_sync_enabled"]),
+            gdrive_file_id=row["gdrive_file_id"],
+            gdrive_public_url=row["gdrive_public_url"],
             created_at=row["created_at"],
             completed_at=row["completed_at"],
         )

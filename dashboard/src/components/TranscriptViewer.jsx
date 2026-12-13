@@ -134,6 +134,26 @@ export function TranscriptViewer({ recording, onClose, onGenerated }) {
             </a>
           )}
 
+          {recording.gdrive_public_url && (
+            <>
+              <button
+                className="btn btn-outline"
+                type="button"
+                onClick={() => navigator.clipboard.writeText(recording.gdrive_public_url)}
+              >
+                Copy Drive URL
+              </button>
+              <a
+                className="btn btn-outline"
+                href={recording.gdrive_public_url}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Open Drive Link
+              </a>
+            </>
+          )}
+
           <button className="btn btn-outline" type="button" onClick={onClose}>
             Close
           </button>

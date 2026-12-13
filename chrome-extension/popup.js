@@ -21,6 +21,12 @@ const els = {
   transcriptEnabledCheck: document.getElementById("transcriptEnabledCheck"),
   transcriptSourceSelect: document.getElementById("transcriptSourceSelect"),
   transcriptFormatSelect: document.getElementById("transcriptFormatSelect"),
+  gdriveSyncCheck: document.getElementById("gdriveSyncCheck"),
+  gdriveStatusHint: document.getElementById("gdriveStatusHint"),
+  openDriveSetupBtn: document.getElementById("openDriveSetupBtn"),
+  gdriveLinkBox: document.getElementById("gdriveLinkBox"),
+  gdriveUrlInput: document.getElementById("gdriveUrlInput"),
+  copyGdriveUrlBtn: document.getElementById("copyGdriveUrlBtn"),
   alertBox: document.getElementById("alertBox"),
   startBtn: document.getElementById("startBtn"),
   pauseBtn: document.getElementById("pauseBtn"),
@@ -33,6 +39,7 @@ const els = {
 let backendConnected = false;
 let micState = "unknown";
 let currentCapturable = false;
+let gdriveReady = false;
 
 function formatDuration(totalSeconds) {
   const s = Math.max(0, Number(totalSeconds || 0));
@@ -52,7 +59,7 @@ function showAlert(message, type = "error") {
   els.alertBox.textContent = message;
 }
 
-function syncTranscriptSourceWithAudioMode() {
+function syncTranscriptControls() {
   const mode = els.audioModeSelect.value;
   const enabled = els.transcriptEnabledCheck.checked;
   if (mode === "interviewer_only") {
@@ -65,6 +72,10 @@ function syncTranscriptSourceWithAudioMode() {
     els.transcriptSourceSelect.disabled = !enabled;
   }
   els.transcriptFormatSelect.disabled = !enabled;
+  els.gdriveSyncCheck.disabled = !enabled || !gdriveReady;
+  if (!enabled || !gdriveReady) {
+    els.gdriveSyncCheck.checked = false;
+  }
 }
 
 async function loadSavedPreferences() {
@@ -73,6 +84,7 @@ async function loadSavedPreferences() {
     "transcriptEnabled",
     "transcriptSource",
     "transcriptFormat",
+    "gdriveSyncEnabled",
   ]);
   if (stored.audioMode) els.audioModeSelect.value = stored.audioMode;
   if (typeof stored.transcriptEnabled === "boolean") {
@@ -84,7 +96,10 @@ async function loadSavedPreferences() {
   if (stored.transcriptFormat) {
     els.transcriptFormatSelect.value = stored.transcriptFormat;
   }
-  syncTranscriptSourceWithAudioMode();
+  if (typeof stored.gdriveSyncEnabled === "boolean") {
+    els.gdriveSyncCheck.checked = stored.gdriveSyncEnabled;
+  }
+  syncTranscriptControls();
 }
 
 function savePreferences() {
@@ -93,7 +108,34 @@ function savePreferences() {
     transcriptEnabled: els.transcriptEnabledCheck.checked,
     transcriptSource: els.transcriptSourceSelect.value,
     transcriptFormat: els.transcriptFormatSelect.value,
+    gdriveSyncEnabled: els.gdriveSyncCheck.checked,
   });
+}
+
+async function checkDriveStatus() {
+  try {
+    const resp = await fetch(`${BACKEND_URL}/api/gdrive/status`, {
+      cache: "no-store",
+    });
+    if (!resp.ok) throw new Error();
+    const data = await resp.json();
+    gdriveReady = Boolean(data.ready_for_sync);
+    if (gdriveReady) {
+      els.gdriveStatusHint.textContent = `Folder: ${data.folder_name || data.folder_id}`;
+      els.openDriveSetupBtn.classList.add("hidden");
+    } else if (data.connected) {
+      els.gdriveStatusHint.textContent = "Select Drive folder in Dashboard";
+      els.openDriveSetupBtn.classList.remove("hidden");
+    } else {
+      els.gdriveStatusHint.textContent = "Google Drive not set up";
+      els.openDriveSetupBtn.classList.remove("hidden");
+    }
+  } catch {
+    gdriveReady = false;
+    els.gdriveStatusHint.textContent = "Drive status unavailable";
+    els.openDriveSetupBtn.classList.add("hidden");
+  }
+  syncTranscriptControls();
 }
 
 async function checkBackendHealth() {
@@ -167,6 +209,13 @@ function renderState(state, activeTab) {
     state.pendingChunks > 0 ? ` (${state.pendingChunks} queued)` : "";
   els.chunkStats.textContent = `Chunks uploaded: ${state.chunksUploaded || 0}${pendingLabel}`;
 
+  if (state.gdrivePublicUrl) {
+    els.gdriveUrlInput.value = state.gdrivePublicUrl;
+    els.gdriveLinkBox.classList.remove("hidden");
+  } else {
+    els.gdriveLinkBox.classList.add("hidden");
+  }
+
   const isIdle = status === "idle";
   const isRecording = status === "recording";
   const isPaused = status === "paused";
@@ -180,8 +229,9 @@ function renderState(state, activeTab) {
   if (!isIdle) {
     els.transcriptSourceSelect.disabled = true;
     els.transcriptFormatSelect.disabled = true;
+    els.gdriveSyncCheck.disabled = true;
   } else {
-    syncTranscriptSourceWithAudioMode();
+    syncTranscriptControls();
   }
 
   els.startBtn.disabled = !isIdle || !backendConnected || (needsTab && !currentCapturable);
@@ -206,6 +256,18 @@ function renderState(state, activeTab) {
   }
 }
 
+async function openDashboard() {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 350);
+    await fetch(DEV_DASHBOARD_URL, { mode: "no-cors", signal: controller.signal });
+    clearTimeout(timer);
+    chrome.tabs.create({ url: DEV_DASHBOARD_URL });
+  } catch {
+    chrome.tabs.create({ url: APP_DASHBOARD_URL });
+  }
+}
+
 async function refreshContext() {
   const resp = await chrome.runtime.sendMessage({ type: "GET_POPUP_CONTEXT" });
   if (resp && resp.ok) {
@@ -214,18 +276,31 @@ async function refreshContext() {
 }
 
 els.audioModeSelect.addEventListener("change", () => {
-  syncTranscriptSourceWithAudioMode();
+  syncTranscriptControls();
   savePreferences();
   refreshContext();
 });
 
 els.transcriptEnabledCheck.addEventListener("change", () => {
-  syncTranscriptSourceWithAudioMode();
+  syncTranscriptControls();
   savePreferences();
 });
 
 els.transcriptSourceSelect.addEventListener("change", savePreferences);
 els.transcriptFormatSelect.addEventListener("change", savePreferences);
+els.gdriveSyncCheck.addEventListener("change", savePreferences);
+
+els.openDriveSetupBtn.addEventListener("click", openDashboard);
+
+els.copyGdriveUrlBtn.addEventListener("click", async () => {
+  const url = els.gdriveUrlInput.value;
+  if (!url) return;
+  await navigator.clipboard.writeText(url);
+  els.copyGdriveUrlBtn.textContent = "Copied!";
+  setTimeout(() => {
+    els.copyGdriveUrlBtn.textContent = "Copy";
+  }, 1500);
+});
 
 els.grantMicBtn.addEventListener("click", async () => {
   await chrome.runtime.sendMessage({ type: "OPEN_PERMISSIONS_PAGE" });
@@ -253,6 +328,7 @@ els.startBtn.addEventListener("click", async () => {
       transcriptEnabled: els.transcriptEnabledCheck.checked,
       transcriptSource: els.transcriptSourceSelect.value,
       transcriptFormat: els.transcriptFormatSelect.value,
+      gdriveSyncEnabled: els.gdriveSyncCheck.checked,
     },
   });
   if (resp && resp.ok) {
@@ -292,17 +368,7 @@ els.stopBtn.addEventListener("click", async () => {
   }
 });
 
-els.dashboardBtn.addEventListener("click", async () => {
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 350);
-    await fetch(DEV_DASHBOARD_URL, { mode: "no-cors", signal: controller.signal });
-    clearTimeout(timer);
-    chrome.tabs.create({ url: DEV_DASHBOARD_URL });
-  } catch {
-    chrome.tabs.create({ url: APP_DASHBOARD_URL });
-  }
-});
+els.dashboardBtn.addEventListener("click", openDashboard);
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName === "session" && changes.recorderState?.newValue) {
@@ -312,7 +378,11 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
 
 (async () => {
   await loadSavedPreferences();
-  await Promise.all([checkBackendHealth(), checkMicrophonePermission()]);
+  await Promise.all([
+    checkBackendHealth(),
+    checkMicrophonePermission(),
+    checkDriveStatus(),
+  ]);
   await refreshContext();
   setInterval(refreshContext, 1000);
 })();

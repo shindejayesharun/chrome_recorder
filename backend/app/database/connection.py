@@ -24,6 +24,9 @@ CREATE TABLE IF NOT EXISTS recordings (
     transcript_format TEXT NOT NULL DEFAULT 'md',
     transcript_path TEXT,
     transcript_status TEXT NOT NULL DEFAULT 'disabled',
+    gdrive_sync_enabled INTEGER NOT NULL DEFAULT 0,
+    gdrive_file_id TEXT,
+    gdrive_public_url TEXT,
     created_at TEXT NOT NULL,
     completed_at TEXT
 );
@@ -119,6 +122,9 @@ class DatabaseManager:
             "transcript_format": "TEXT NOT NULL DEFAULT 'md'",
             "transcript_path": "TEXT",
             "transcript_status": "TEXT NOT NULL DEFAULT 'disabled'",
+            "gdrive_sync_enabled": "INTEGER NOT NULL DEFAULT 0",
+            "gdrive_file_id": "TEXT",
+            "gdrive_public_url": "TEXT",
         }
         for col, col_def in additions.items():
             if col not in existing:

@@ -214,6 +214,56 @@ body.page-body {
   gap: 8px;
 }
 
+.drive-hint-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.drive-hint {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.drive-link-box {
+  background: rgba(37, 99, 235, 0.12);
+  border: 1px solid rgba(96, 165, 250, 0.45);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.drive-link-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #93c5fd;
+}
+
+.drive-link-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.drive-link-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text);
+  font-size: 11px;
+}
+
+.btn-xs {
+  padding: 5px 10px;
+  font-size: 11px;
+}
+
 .alert {
   padding: 8px 10px;
   border-radius: 6px;

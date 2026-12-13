@@ -1,4 +1,4 @@
-"""Local runtime and post-hoc transcription service producing .md or .txt files."""
+"""Local runtime and post-hoc transcription service with Indian-English accuracy & Drive sync."""
 
 import asyncio
 import logging
@@ -12,6 +12,7 @@ import numpy as np
 
 from app.config import Settings
 from app.database.connection import DatabaseManager
+from app.services.gdrive_service import GoogleDriveService
 from app.utils.file_utils import safe_resolve_within
 from app.utils.validation import (
     validate_recording_id,
@@ -22,7 +23,9 @@ from app.utils.validation import (
 logger = logging.getLogger(__name__)
 
 TARGET_SAMPLE_RATE = 16000
-MIN_NEW_AUDIO_SECONDS = 0.4
+MIN_LIVE_WINDOW_SECONDS = 1.5
+HOLD_EDGE_MARGIN_SECONDS = 1.2
+MAX_HOLD_WINDOW_SECONDS = 18.0
 
 
 @dataclass
@@ -32,8 +35,10 @@ class _RuntimeTranscriptSession:
     transcript_format: str
     transcript_path: Path
     stream_path: Path
+    gdrive_file_id: str | None = None
     last_sequence: int = 0
-    last_processed_seconds: float = 0.0
+    committed_seconds: float = 0.0
+    context_tail: str = ""
     lock: asyncio.Lock | None = None
 
 
@@ -56,11 +61,17 @@ def _speaker_label(track: str) -> str:
 
 
 class TranscriptService:
-    """Transcribes WebM audio chunks incrementally at runtime into .md or .txt files."""
+    """Transcribes WebM audio chunks incrementally in Indian English and syncs to Google Drive."""
 
-    def __init__(self, settings: Settings, db: DatabaseManager) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        db: DatabaseManager,
+        gdrive: GoogleDriveService | None = None,
+    ) -> None:
         self.settings = settings
         self.db = db
+        self.gdrive = gdrive
         self._model = None
         self._model_lock = threading.Lock()
         self._sessions: dict[str, _RuntimeTranscriptSession] = {}
@@ -111,6 +122,7 @@ class TranscriptService:
         transcript_source: str,
         transcript_format: str,
         created_at_iso: str,
+        gdrive_file_id: str | None = None,
     ) -> Path:
         """Create initial .md or .txt transcript file with header metadata."""
         source = validate_transcript_source(transcript_source)
@@ -156,9 +168,15 @@ class TranscriptService:
             transcript_format=fmt,
             transcript_path=transcript_path,
             stream_path=stream_path,
+            gdrive_file_id=gdrive_file_id,
             lock=asyncio.Lock(),
         )
         return transcript_path
+
+    def attach_gdrive_file(self, recording_id: str, gdrive_file_id: str) -> None:
+        session = self._sessions.get(recording_id)
+        if session is not None:
+            session.gdrive_file_id = gdrive_file_id
 
     def schedule_chunk_transcription(
         self,
@@ -204,18 +222,34 @@ class TranscriptService:
                     handle.flush()
                 session.last_sequence = sequence_number
 
-                lines, next_offset = await asyncio.to_thread(
+                lines, next_committed, next_tail = await asyncio.to_thread(
                     self._transcribe_stream_window,
                     session.stream_path,
-                    session.last_processed_seconds,
+                    session.committed_seconds,
                     session.track,
                     session.transcript_format,
+                    session.context_tail,
+                    False,
                 )
-                session.last_processed_seconds = next_offset
+                session.committed_seconds = next_committed
+                session.context_tail = next_tail
                 if lines:
                     with session.transcript_path.open("a", encoding="utf-8") as out:
                         out.write("\n".join(lines) + "\n")
                         out.flush()
+                    if session.gdrive_file_id and self.gdrive is not None:
+                        try:
+                            await asyncio.to_thread(
+                                self.gdrive.update_transcript_file,
+                                session.gdrive_file_id,
+                                session.transcript_path,
+                            )
+                        except Exception as g_exc:
+                            logger.warning(
+                                "Live Google Drive sync warning: recording_id=%s err=%s",
+                                session.recording_id,
+                                g_exc,
+                            )
             except Exception as exc:
                 logger.warning(
                     "Runtime transcription warning: recording_id=%s seq=%d err=%s",
@@ -277,46 +311,89 @@ class TranscriptService:
     def _transcribe_stream_window(
         self,
         stream_path: Path,
-        start_after_seconds: float,
+        committed_seconds: float,
         track: str,
         fmt: str,
-    ) -> tuple[list[str], float]:
-        """Decode newly arrived audio window and transcribe via faster-whisper."""
-        audio_arr, next_offset = self._decode_audio_slice(
-            stream_path, start_after_seconds
+        context_tail: str = "",
+        final_flush: bool = False,
+    ) -> tuple[list[str], float, str]:
+        """Decode uncommitted audio window and transcribe with Indian-English optimization."""
+        audio_arr, total_end_seconds = self._decode_audio_slice(
+            stream_path, committed_seconds
         )
         duration_sec = len(audio_arr) / float(TARGET_SAMPLE_RATE)
-        if duration_sec < MIN_NEW_AUDIO_SECONDS:
-            return [], start_after_seconds
+        min_req = 0.4 if final_flush else MIN_LIVE_WINDOW_SECONDS
+        if duration_sec < min_req:
+            return [], committed_seconds, context_tail
+
+        prompt = self.settings.whisper_initial_prompt
+        if context_tail:
+            prompt = f"{prompt} {context_tail}".strip()
 
         model = self._get_model()
         segments, _ = model.transcribe(
             audio_arr,
+            language=self.settings.whisper_language,
+            beam_size=3,
+            condition_on_previous_text=True,
+            initial_prompt=prompt,
             vad_filter=True,
-            beam_size=1,
+            vad_parameters={
+                "threshold": 0.35,
+                "min_speech_duration_ms": 150,
+                "min_silence_duration_ms": 350,
+                "speech_pad_ms": 300,
+            },
         )
+        raw_segments = list(segments)
         label = _speaker_label(track)
         lines: list[str] = []
-        for seg in segments:
+        new_committed = committed_seconds
+        new_tail = context_tail
+
+        force_all = final_flush or (
+            total_end_seconds - committed_seconds >= MAX_HOLD_WINDOW_SECONDS
+        )
+        cutoff_edge = total_end_seconds - HOLD_EDGE_MARGIN_SECONDS
+
+        for seg in raw_segments:
             text = seg.text.strip()
             if not text:
                 continue
-            abs_start = start_after_seconds + seg.start
-            abs_end = start_after_seconds + seg.end
+            abs_start = committed_seconds + seg.start
+            abs_end = committed_seconds + seg.end
+            if not force_all and abs_end > cutoff_edge:
+                # Hold trailing edge segment until next chunk completes the word/phrase
+                break
+
             ts = f"{_format_mm_ss(abs_start)} - {_format_mm_ss(abs_end)}"
             if fmt == "md":
                 lines.append(f"- **[{ts}] {label}:** {text}")
             else:
                 lines.append(f"[{ts}] {label}: {text}")
 
-        return lines, next_offset
+            new_committed = max(new_committed, abs_end)
+            new_tail = f"{new_tail} {text}".strip()[-180:]
+
+        # If window had only silence/noise according to VAD, advance committed cursor safely
+        if not raw_segments and (
+            final_flush or duration_sec > MAX_HOLD_WINDOW_SECONDS / 2
+        ):
+            safe_advance = (
+                total_end_seconds
+                if final_flush
+                else max(committed_seconds, total_end_seconds - HOLD_EDGE_MARGIN_SECONDS)
+            )
+            new_committed = safe_advance
+
+        return lines, new_committed, new_tail
 
     async def finalize_runtime_transcript(self, recording_id: str) -> str:
-        """Wait for pending runtime transcription tasks and update SQLite status."""
+        """Wait for pending chunk tasks, flush any remaining trailing audio, and sync Drive."""
         task = self._pending_tasks.pop(recording_id, None)
         if task is not None and not task.done():
             try:
-                await asyncio.wait_for(task, timeout=15.0)
+                await asyncio.wait_for(task, timeout=20.0)
             except Exception as exc:
                 logger.warning(
                     "Pending transcript task timed out/errored for %s: %s",
@@ -327,6 +404,41 @@ class TranscriptService:
         session = self._sessions.pop(recording_id, None)
         if session is None:
             return "disabled"
+
+        try:
+            if session.stream_path.exists() and session.stream_path.stat().st_size > 0:
+                lines, next_committed, _ = await asyncio.to_thread(
+                    self._transcribe_stream_window,
+                    session.stream_path,
+                    session.committed_seconds,
+                    session.track,
+                    session.transcript_format,
+                    session.context_tail,
+                    True,
+                )
+                session.committed_seconds = next_committed
+                if lines:
+                    with session.transcript_path.open("a", encoding="utf-8") as out:
+                        out.write("\n".join(lines) + "\n")
+                        out.flush()
+        except Exception as exc:
+            logger.warning(
+                "Final transcript flush warning for %s: %s", recording_id, exc
+            )
+
+        if session.gdrive_file_id and self.gdrive is not None:
+            try:
+                await asyncio.to_thread(
+                    self.gdrive.update_transcript_file,
+                    session.gdrive_file_id,
+                    session.transcript_path,
+                )
+            except Exception as g_exc:
+                logger.warning(
+                    "Final Google Drive transcript sync failed for %s: %s",
+                    recording_id,
+                    g_exc,
+                )
 
         status = "completed" if session.transcript_path.exists() else "error"
         async with self.db.connection() as conn:
@@ -355,12 +467,14 @@ class TranscriptService:
             recording_id, created_at_iso, clean_fmt
         )
 
-        lines, _ = await asyncio.to_thread(
+        lines, _, _ = await asyncio.to_thread(
             self._transcribe_stream_window,
             audio_file_path,
             0.0,
             clean_source,
             clean_fmt,
+            "",
+            True,
         )
 
         if clean_fmt == "md":
@@ -389,6 +503,12 @@ class TranscriptService:
         transcript_path.write_text(header + body, encoding="utf-8")
 
         async with self.db.connection() as conn:
+            cursor = await conn.execute(
+                "SELECT gdrive_file_id FROM recordings WHERE id = ?;", (recording_id,)
+            )
+            row = await cursor.fetchone()
+            gdrive_file_id = row["gdrive_file_id"] if row else None
+
             await conn.execute(
                 """
                 UPDATE recordings
@@ -402,5 +522,13 @@ class TranscriptService:
                 (clean_source, clean_fmt, str(transcript_path), recording_id),
             )
             await conn.commit()
+
+        if gdrive_file_id and self.gdrive is not None:
+            try:
+                await asyncio.to_thread(
+                    self.gdrive.update_transcript_file, gdrive_file_id, transcript_path
+                )
+            except Exception as g_exc:
+                logger.warning("Drive update failed after regenerate: %s", g_exc)
 
         return transcript_path

@@ -5,6 +5,7 @@ from fastapi import Request
 from app.config import Settings
 from app.database.connection import DatabaseManager
 from app.services.chunk_service import ChunkService
+from app.services.gdrive_service import GoogleDriveService
 from app.services.recording_service import RecordingService
 from app.services.storage_service import StorageService
 from app.services.transcript_service import TranscriptService
@@ -28,6 +29,10 @@ def get_chunk_service(request: Request) -> ChunkService:
 
 def get_transcript_service(request: Request) -> TranscriptService:
     return request.app.state.transcript_service
+
+
+def get_gdrive_service(request: Request) -> GoogleDriveService:
+    return request.app.state.gdrive_service
 
 
 def get_recording_service(request: Request) -> RecordingService:

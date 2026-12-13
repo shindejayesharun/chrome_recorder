@@ -432,3 +432,70 @@ body {
   line-height: 1.55;
   color: #e2e8f0;
 }
+
+.gdrive-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+
+.gdrive-summary-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.text-ok {
+  color: #4ade80;
+}
+
+.text-warn {
+  color: #fbbf24;
+}
+
+.gdrive-body {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.gdrive-step {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gdrive-step h4 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.gdrive-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.gdrive-row .input {
+  flex: 1;
+  min-width: 180px;
+}
+
+.folder-list {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.chip-active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--text);
+}

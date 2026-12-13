@@ -69,6 +69,22 @@
           <option value="txt">.txt (Text)</option>
         </select>
       </div>
+      <label class="checkbox-row" for="gdriveSyncCheck">
+        <input id="gdriveSyncCheck" type="checkbox" />
+        <span>Live Transcript on Google Drive</span>
+      </label>
+      <div class="drive-hint-row">
+        <span id="gdriveStatusHint" class="drive-hint">Checking Google Drive...</span>
+        <button id="openDriveSetupBtn" class="link-btn hidden" type="button">Setup</button>
+      </div>
+    </section>
+
+    <section id="gdriveLinkBox" class="drive-link-box hidden">
+      <div class="drive-link-label">Live Google Drive Public URL</div>
+      <div class="drive-link-row">
+        <input id="gdriveUrlInput" type="text" readonly />
+        <button id="copyGdriveUrlBtn" class="btn btn-primary btn-xs" type="button">Copy</button>
+      </div>
     </section>
 
     <div id="alertBox" class="alert hidden" role="alert"></div>

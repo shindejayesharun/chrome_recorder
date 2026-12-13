@@ -6,6 +6,7 @@ const DEFAULT_STATE = {
   durationSeconds: 0,
   chunksUploaded: 0,
   pendingChunks: 0,
+  gdrivePublicUrl: null,
   lastError: null,
 };
 
@@ -174,6 +175,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             transcriptEnabled: Boolean(message.payload?.transcriptEnabled ?? true),
             transcriptSource: message.payload?.transcriptSource || "interviewer",
             transcriptFormat: message.payload?.transcriptFormat || "md",
+            gdriveSyncEnabled: Boolean(message.payload?.gdriveSyncEnabled ?? false),
           });
 
           if (!resp || !resp.ok) {
@@ -188,6 +190,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             durationSeconds: 0,
             chunksUploaded: 0,
             pendingChunks: 0,
+            gdrivePublicUrl: resp.result.gdrive_public_url || null,
             lastError: null,
           });
           sendResponse({ ok: true, state: next });
@@ -217,6 +220,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
           const finalState = await saveState({
             ...DEFAULT_STATE,
+            gdrivePublicUrl: resp.result.gdrive_public_url || null,
           });
 
           chrome.notifications.create({

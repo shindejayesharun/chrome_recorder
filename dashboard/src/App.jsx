@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { AudioPlayer } from "./components/AudioPlayer";
+import { GoogleDriveSetup } from "./components/GoogleDriveSetup";
 import { OverviewCards } from "./components/OverviewCards";
 import { RecordingFilters } from "./components/RecordingFilters";
 import { RecordingTable } from "./components/RecordingTable";
@@ -116,6 +117,8 @@ export default function App() {
       )}
 
       <OverviewCards summary={summary} storage={storage} onBackup={onBackup} />
+
+      <GoogleDriveSetup />
 
       <AudioPlayer
         recording={activeRecording}

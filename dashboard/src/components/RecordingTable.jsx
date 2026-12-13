@@ -22,6 +22,13 @@ export function RecordingTable({
   const [draftTitle, setDraftTitle] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [confirmRecoverId, setConfirmRecoverId] = useState(null);
+  const [copiedId, setCopiedId] = useState(null);
+
+  const copyDriveUrl = async (recId, url) => {
+    await navigator.clipboard.writeText(url);
+    setCopiedId(recId);
+    setTimeout(() => setCopiedId(null), 1500);
+  };
 
   const startRename = (rec) => {
     setEditingId(rec.id);
@@ -172,6 +179,26 @@ export function RecordingTable({
                       >
                         Transcript{rec.transcript_available ? ` (.${rec.transcript_format})` : ""}
                       </button>
+                    )}
+
+                    {rec.gdrive_public_url && (
+                      <>
+                        <button
+                          className="btn btn-outline btn-sm"
+                          type="button"
+                          onClick={() => copyDriveUrl(rec.id, rec.gdrive_public_url)}
+                        >
+                          {copiedId === rec.id ? "Copied Link!" : "Copy Drive URL"}
+                        </button>
+                        <a
+                          className="btn btn-outline btn-sm"
+                          href={rec.gdrive_public_url}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          Open Drive
+                        </a>
+                      </>
                     )}
 
                     {isRecoverable && (

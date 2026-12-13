@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.api.gdrive import router as gdrive_router
 from app.api.health import router as health_router
 from app.api.recordings import router as recordings_router
 from app.api.storage import router as storage_router
@@ -17,6 +18,7 @@ from app.config import Settings, get_settings
 from app.database.connection import DatabaseManager
 from app.logging_config import configure_logging
 from app.services.chunk_service import ChunkService
+from app.services.gdrive_service import GoogleDriveService
 from app.services.recording_service import RecordingService, UnauthorizedRecordingError
 from app.services.storage_service import InsufficientStorageError, StorageService
 from app.services.transcript_service import TranscriptService
@@ -35,9 +37,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     db = DatabaseManager(resolved_settings.db_path)
     storage_service = StorageService(resolved_settings, db)
     chunk_service = ChunkService(resolved_settings, db, storage_service)
-    transcript_service = TranscriptService(resolved_settings, db)
+    gdrive_service = GoogleDriveService(resolved_settings)
+    transcript_service = TranscriptService(resolved_settings, db, gdrive_service)
     recording_service = RecordingService(
-        resolved_settings, db, storage_service, chunk_service, transcript_service
+        resolved_settings,
+        db,
+        storage_service,
+        chunk_service,
+        transcript_service,
+        gdrive_service,
     )
 
     @asynccontextmanager
@@ -62,6 +70,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.db = db
     app.state.storage_service = storage_service
     app.state.chunk_service = chunk_service
+    app.state.gdrive_service = gdrive_service
     app.state.transcript_service = transcript_service
     app.state.recording_service = recording_service
 
@@ -121,6 +130,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health_router)
     app.include_router(recordings_router)
     app.include_router(storage_router)
+    app.include_router(gdrive_router)
 
     # Serve production React dashboard bundle if built (enables single-process Windows app)
     dashboard_dist = Path(__file__).resolve().parents[2] / "dashboard" / "dist"

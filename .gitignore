@@ -33,6 +33,7 @@ MeetingRecordings/
 recordings/
 temp/
 backups/
+config/
 
 # OS / Editor
 .DS_Store

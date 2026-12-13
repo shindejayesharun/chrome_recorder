@@ -3,6 +3,7 @@
 import pytest
 
 from app.config import Settings
+from app.services.gdrive_service import extract_folder_id
 from app.utils.file_utils import parse_range_header, safe_resolve_within
 from app.utils.validation import (
     ValidationError,
@@ -54,3 +55,17 @@ def test_parse_range_header():
     assert parse_range_header("bytes=-50", 500) == (450, 499)
     with pytest.raises(ValidationError):
         parse_range_header("bytes=600-700", 500)
+
+
+def test_extract_google_drive_folder_id():
+    assert (
+        extract_folder_id("https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOpQrSt")
+        == "1AbCdEfGhIjKlMnOpQrSt"
+    )
+    assert (
+        extract_folder_id("https://drive.google.com/drive/u/0/folders/1AbCdEfGhIjKlMnOpQrSt?usp=sharing")
+        == "1AbCdEfGhIjKlMnOpQrSt"
+    )
+    assert extract_folder_id("1AbCdEfGhIjKlMnOpQrSt") == "1AbCdEfGhIjKlMnOpQrSt"
+    with pytest.raises(ValidationError):
+        extract_folder_id("https://example.com/not-a-folder")

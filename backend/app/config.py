@@ -37,9 +37,16 @@ class Settings(BaseSettings):
     min_free_space_bytes: int = 200 * 1024 * 1024  # 200 MB
     low_disk_warning_bytes: int = 2 * 1024 * 1024 * 1024  # 2 GB
     log_level: str = "INFO"
-    whisper_model: str = "tiny.en"
+    whisper_model: str = "small.en"
     whisper_device: str = "cpu"
     whisper_compute_type: str = "int8"
+    whisper_language: str = "en"
+    whisper_initial_prompt: str = (
+        "Technical software engineering interview in Indian English. "
+        "Common terms: Python, list, tuple, dictionary, set, Django, FastAPI, Flask, "
+        "SQL, PostgreSQL, SQLite, GenAI, LLM, RAG, LangChain, React, Docker, Kubernetes, "
+        "REST API, async, microservices, architecture, experience, projects."
+    )
 
     allowed_origins: list[str] = [
         "http://127.0.0.1:5173",
@@ -81,6 +88,10 @@ class Settings(BaseSettings):
     @property
     def backups_dir(self) -> Path:
         return self.storage_dir / "backups"
+
+    @property
+    def config_dir(self) -> Path:
+        return self.storage_dir / "config"
 
     @property
     def db_path(self) -> Path:

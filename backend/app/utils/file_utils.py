@@ -17,6 +17,7 @@ def ensure_storage_directories(settings: Settings) -> None:
         settings.database_dir,
         settings.logs_dir,
         settings.backups_dir,
+        settings.config_dir,
     ):
         directory.mkdir(parents=True, exist_ok=True)
 

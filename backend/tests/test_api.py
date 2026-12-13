@@ -398,3 +398,80 @@ def test_interviewer_only_and_me_only_modes_with_txt_transcript(
         assert len(tracks) == 1
         assert tracks[0]["track_type"] == expected_track
         assert tracks[0]["file_name"] == f"{rec_id}_{expected_track}.webm"
+
+
+def test_gdrive_status_credentials_and_live_sync_public_url(
+    client: TestClient, monkeypatch
+):
+    # Initially unconfigured
+    st0 = client.get("/api/gdrive/status")
+    assert st0.status_code == 200
+    assert st0.json()["ready_for_sync"] is False
+
+    # Save OAuth client JSON
+    cred_resp = client.post(
+        "/api/gdrive/credentials",
+        json={
+            "raw_credentials_json": '{"installed":{"client_id":"cid-123","client_secret":"csec-456"}}'
+        },
+    )
+    assert cred_resp.status_code == 200
+    assert cred_resp.json()["credentials_configured"] is True
+
+    # Mock Google Drive file creation & update so no live network/OAuth browser is needed
+    gdrive_svc = client.app.state.gdrive_service
+    updates_called = []
+
+    def fake_create(local_path: Path, display_name: str):
+        assert local_path.exists()
+        return "drv_file_999", "https://drive.google.com/file/d/drv_file_999/view?usp=sharing"
+
+    def fake_update(file_id: str, local_path: Path):
+        updates_called.append((file_id, local_path.exists()))
+
+    monkeypatch.setattr(gdrive_svc, "create_public_transcript_file", fake_create)
+    monkeypatch.setattr(gdrive_svc, "update_transcript_file", fake_update)
+
+    start_resp = client.post(
+        "/api/recordings/start",
+        json={
+            "meeting_title": "Drive Sync Interview",
+            "platform": "google_meet",
+            "audio_mode": "both",
+            "transcript_enabled": True,
+            "transcript_source": "interviewer",
+            "transcript_format": "md",
+            "gdrive_sync_enabled": True,
+        },
+    )
+    assert start_resp.status_code == 201
+    start_data = start_resp.json()
+    assert start_data["gdrive_sync_enabled"] is True
+    assert start_data["gdrive_file_id"] == "drv_file_999"
+    assert (
+        start_data["gdrive_public_url"]
+        == "https://drive.google.com/file/d/drv_file_999/view?usp=sharing"
+    )
+
+    rec_id = start_data["recording_id"]
+    token = start_data["recording_token"]
+    client.post(
+        f"/api/recordings/{rec_id}/chunks",
+        headers={
+            "X-Chunk-Sequence": "1",
+            "X-Audio-Track": "interviewer",
+            "X-Recording-Token": token,
+        },
+        content=SAMPLE_CHUNK_1,
+    )
+    stop_resp = client.post(
+        f"/api/recordings/{rec_id}/stop",
+        headers={"X-Recording-Token": token},
+        json={"duration_seconds": 15},
+    )
+    assert stop_resp.status_code == 200
+    assert (
+        stop_resp.json()["gdrive_public_url"]
+        == "https://drive.google.com/file/d/drv_file_999/view?usp=sharing"
+    )
+    assert any(fid == "drv_file_999" and ok for fid, ok in updates_called)

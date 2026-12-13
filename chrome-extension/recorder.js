@@ -116,6 +116,7 @@ class LocalMeetAudioRecorder {
     transcriptEnabled = true,
     transcriptSource = "interviewer",
     transcriptFormat = "md",
+    gdriveSyncEnabled = false,
   }) {
     if (this.status === "recording" || this.status === "paused") {
       throw new Error("A recording is already active.");
@@ -177,6 +178,7 @@ class LocalMeetAudioRecorder {
           transcript_enabled: Boolean(transcriptEnabled),
           transcript_source: transcriptSource,
           transcript_format: transcriptFormat,
+          gdrive_sync_enabled: Boolean(gdriveSyncEnabled),
         }),
       });
       if (!startResp.ok) {

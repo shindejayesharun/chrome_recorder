@@ -92,3 +92,40 @@ export function getDownloadUrl(recordingId, track = null) {
 export function getTranscriptDownloadUrl(recordingId) {
   return `${API_BASE}/api/recordings/${encodeURIComponent(recordingId)}/transcript/download`;
 }
+
+export function fetchDriveStatus() {
+  return requestJson("/api/gdrive/status");
+}
+
+export function saveDriveCredentials(payload) {
+  return requestJson("/api/gdrive/credentials", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function connectDrive() {
+  return requestJson("/api/gdrive/connect", { method: "POST" });
+}
+
+export function disconnectDrive() {
+  return requestJson("/api/gdrive/disconnect", { method: "POST" });
+}
+
+export function listDriveFolders() {
+  return requestJson("/api/gdrive/folders");
+}
+
+export function selectDriveFolder(folderIdOrUrl) {
+  return requestJson("/api/gdrive/folder", {
+    method: "POST",
+    body: JSON.stringify({ folder_id_or_url: folderIdOrUrl }),
+  });
+}
+
+export function createDriveFolder(folderName) {
+  return requestJson("/api/gdrive/folder/create", {
+    method: "POST",
+    body: JSON.stringify({ folder_name: folderName }),
+  });
+}
