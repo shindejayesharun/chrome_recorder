@@ -3,6 +3,9 @@ const BACKEND_URL = "http://127.0.0.1:8000";
 const recorder = new LocalMeetAudioRecorder({
   backendUrl: BACKEND_URL,
   onStateChange: (state) => {
+    if (state.status === "idle") {
+      stopHeartbeat();
+    }
     chrome.runtime.sendMessage({
       target: "background",
       type: "RECORDER_STATE",

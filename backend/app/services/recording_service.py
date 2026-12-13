@@ -265,9 +265,30 @@ class RecordingService:
         )
 
     async def recover_recording(
-        self, recording_id: str, duration_seconds: int | None = None
+        self,
+        recording_id: str,
+        duration_seconds: int | None = None,
+        force: bool = False,
     ) -> StopRecordingResponse:
         validate_recording_id(recording_id)
+        if not force:
+            async with self.db.connection() as conn:
+                cur = await conn.execute(
+                    """
+                    SELECT MAX(uploaded_at) AS last_upload
+                    FROM recording_chunks
+                    WHERE recording_id = ?;
+                    """,
+                    (recording_id,),
+                )
+                row = await cur.fetchone()
+                if row and row["last_upload"]:
+                    last_dt = datetime.fromisoformat(row["last_upload"])
+                    age_sec = (datetime.now(timezone.utc) - last_dt).total_seconds()
+                    if age_sec < 20:
+                        raise ValidationError(
+                            "Recording is actively receiving chunks. Stop it from the Chrome extension instead."
+                        )
         return await self._finalize_recording(
             recording_id=recording_id, duration_seconds=duration_seconds
         )

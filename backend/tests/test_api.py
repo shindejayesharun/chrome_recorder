@@ -249,9 +249,17 @@ def test_interrupted_session_recovery_across_backend_restart(tmp_path: Path):
         )
         assert cont.status_code == 200
 
-        # ...or recover from dashboard without token
+        # Active chunk upload rejects non-forced recover to prevent premature finalization
+        blocked_rec = c2.post(
+            f"/api/recordings/{rec_id}/recover",
+            json={"duration_seconds": 30},
+        )
+        assert blocked_rec.status_code == 400
+
+        # ...or force-recover from dashboard without token
         rec_resp = c2.post(
             f"/api/recordings/{rec_id}/recover",
+            params={"force": "true"},
             json={"duration_seconds": 30},
         )
         assert rec_resp.status_code == 200

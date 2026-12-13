@@ -21,6 +21,7 @@ export function RecordingTable({
   const [editingId, setEditingId] = useState(null);
   const [draftTitle, setDraftTitle] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+  const [confirmRecoverId, setConfirmRecoverId] = useState(null);
 
   const startRename = (rec) => {
     setEditingId(rec.id);
@@ -174,13 +175,37 @@ export function RecordingTable({
                     )}
 
                     {isRecoverable && (
-                      <button
-                        className="btn btn-warn btn-sm"
-                        type="button"
-                        onClick={() => onRecover(rec.id)}
-                      >
-                        Recover ({rec.chunk_count} chunks)
-                      </button>
+                      confirmRecoverId === rec.id ? (
+                        <>
+                          <button
+                            className="btn btn-warn btn-sm"
+                            type="button"
+                            title="Only finalize if Chrome closed unexpectedly"
+                            onClick={async () => {
+                              await onRecover(rec.id);
+                              setConfirmRecoverId(null);
+                            }}
+                          >
+                            Confirm Recover
+                          </button>
+                          <button
+                            className="btn btn-outline btn-sm"
+                            type="button"
+                            onClick={() => setConfirmRecoverId(null)}
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          className="btn btn-warn btn-sm"
+                          type="button"
+                          title="Finalize interrupted session if extension crashed"
+                          onClick={() => setConfirmRecoverId(rec.id)}
+                        >
+                          Recover ({rec.chunk_count} chunks)
+                        </button>
+                      )
                     )}
 
                     <button

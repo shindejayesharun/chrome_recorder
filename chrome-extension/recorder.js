@@ -8,6 +8,14 @@ const MAX_UPLOAD_RETRIES = 6;
 const IDB_NAME = "LocalMeetRecorderDB";
 const IDB_STORE = "pendingChunks";
 
+class FatalSessionError extends Error {
+  constructor(message, statusCode) {
+    super(message);
+    this.name = "FatalSessionError";
+    this.statusCode = statusCode;
+  }
+}
+
 function selectSupportedMimeType() {
   const candidates = ["audio/webm;codecs=opus", "audio/webm"];
   for (const candidate of candidates) {
@@ -393,10 +401,40 @@ class LocalMeetAudioRecorder {
         this._emitState();
       }
     } catch (err) {
-      this.onError(`Chunk upload error: ${err.message}`);
+      if (err instanceof FatalSessionError) {
+        await this._abortSessionOnFatalError(err.message);
+      } else {
+        this.onError(`Chunk upload error: ${err.message}`);
+      }
     } finally {
       this.isUploading = false;
     }
+  }
+
+  async _abortSessionOnFatalError(reason) {
+    const deadId = this.recordingId;
+    const queued = [...this.pendingQueue];
+    for (const tracker of this.trackRecorders) {
+      try {
+        if (tracker.mediaRecorder.state !== "inactive") {
+          tracker.stopResolve = null;
+          tracker.mediaRecorder.stop();
+        }
+      } catch {
+        // Ignore stop errors
+      }
+    }
+    this._releaseStreams();
+    this._resetState();
+    this._emitState();
+    for (const item of queued) {
+      if (deadId) {
+        await removePersistedChunk(deadId, item.track, item.sequence);
+      }
+    }
+    this.onError(
+      `Recording stopped because session is no longer active on backend (${reason}).`
+    );
   }
 
   async _uploadChunkWithRetry(track, sequence, blob) {
@@ -419,10 +457,17 @@ class LocalMeetAudioRecorder {
         );
         if (!resp.ok) {
           const errBody = await resp.json().catch(() => ({}));
-          throw new Error(errBody.detail || `HTTP ${resp.status}`);
+          const detail = errBody.detail || `HTTP ${resp.status}`;
+          if ([400, 401, 403, 404].includes(resp.status)) {
+            throw new FatalSessionError(detail, resp.status);
+          }
+          throw new Error(detail);
         }
         return await resp.json();
       } catch (err) {
+        if (err instanceof FatalSessionError) {
+          throw err;
+        }
         attempt += 1;
         if (attempt >= MAX_UPLOAD_RETRIES) {
           throw err;

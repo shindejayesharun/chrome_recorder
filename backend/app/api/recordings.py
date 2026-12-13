@@ -147,12 +147,13 @@ async def stop_recording(
 @router.post("/{recording_id}/recover", response_model=StopRecordingResponse)
 async def recover_recording(
     recording_id: str,
+    force: bool = Query(default=False),
     payload: StopRecordingRequest | None = Body(default=None),
     service: RecordingService = Depends(get_recording_service),
 ) -> StopRecordingResponse:
     duration_seconds = payload.duration_seconds if payload else None
     return await service.recover_recording(
-        recording_id, duration_seconds=duration_seconds
+        recording_id, duration_seconds=duration_seconds, force=force
     )
 
 

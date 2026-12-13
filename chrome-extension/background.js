@@ -99,7 +99,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   if (message.target === "background") {
     if (message.type === "RECORDER_STATE") {
-      saveState({ ...message.payload, lastError: null });
+      const keepError = message.payload.status === "idle" ? undefined : null;
+      const patch =
+        keepError === null
+          ? { ...message.payload, lastError: null }
+          : { ...message.payload };
+      saveState(patch);
       return false;
     }
     if (message.type === "RECORDER_ERROR") {
