@@ -13,24 +13,50 @@ const DEFAULT_STATE = {
 
 let creatingOffscreenPromise = null;
 
-function detectPlatformFromUrl(url) {
-  if (!url) return "other";
-  try {
-    const host = new URL(url).hostname.toLowerCase();
-    if (host.includes("meet.google.com")) return "google_meet";
-    if (host.includes("teams.microsoft.com") || host.includes("teams.live.com")) {
-      return "microsoft_teams";
+function detectPlatformFromUrl(url, title = "") {
+  if (url) {
+    try {
+      const host = new URL(url).hostname.toLowerCase();
+      if (host.includes("meet.google.com")) return "google_meet";
+      if (
+        host.includes("teams.microsoft.com") ||
+        host.includes("teams.live.com") ||
+        host.includes("teams.cloud.microsoft") ||
+        host.includes("teams.microsoft.us") ||
+        host.endsWith(".teams.microsoft")
+      ) {
+        return "microsoft_teams";
+      }
+      if (host.includes("zoom.us")) return "zoom_web";
+    } catch {
+      // Fall through to title check
     }
-    if (host.includes("zoom.us")) return "zoom_web";
-    return "other";
-  } catch {
-    return "other";
   }
+  const lowerTitle = (title || "").toLowerCase();
+  if (lowerTitle.includes("microsoft teams")) return "microsoft_teams";
+  if (lowerTitle.includes("google meet")) return "google_meet";
+  return "other";
+}
+
+function getTabUrl(tab) {
+  return tab?.url || tab?.pendingUrl || "";
 }
 
 function isCapturableUrl(url) {
   if (!url) return false;
   return url.startsWith("http://") || url.startsWith("https://");
+}
+
+async function getActiveTargetTab() {
+  let [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  if (!tab) {
+    [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  }
+  if (!tab) {
+    const allActive = await chrome.tabs.query({ active: true });
+    tab = allActive.find((t) => isCapturableUrl(getTabUrl(t))) || allActive[0];
+  }
+  return tab || null;
 }
 
 async function getSavedState() {
@@ -119,12 +145,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     try {
       switch (message.type) {
         case "GET_POPUP_CONTEXT": {
-          const [activeTab] = await chrome.tabs.query({
-            active: true,
-            currentWindow: true,
-          });
+          const activeTab = await getActiveTargetTab();
+          const tabUrl = getTabUrl(activeTab);
           const state = await getSavedState();
-          const platform = detectPlatformFromUrl(activeTab?.url);
+          const platform = detectPlatformFromUrl(tabUrl, activeTab?.title);
           sendResponse({
             ok: true,
             state,
@@ -132,9 +156,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
               ? {
                   id: activeTab.id,
                   title: activeTab.title || "Meeting Recording",
-                  url: activeTab.url || "",
+                  url: tabUrl,
                   platform,
-                  capturable: isCapturableUrl(activeTab.url),
+                  capturable: isCapturableUrl(tabUrl),
                 }
               : null,
           });
@@ -142,20 +166,18 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         }
 
         case "START_RECORDING": {
-          const [activeTab] = await chrome.tabs.query({
-            active: true,
-            currentWindow: true,
-          });
+          const activeTab = await getActiveTargetTab();
+          const tabUrl = getTabUrl(activeTab);
           const audioMode = message.payload?.audioMode || "both";
           const needsTab = audioMode !== "me_only";
 
-          if (needsTab && (!activeTab || !isCapturableUrl(activeTab.url))) {
+          if (needsTab && (!activeTab || !isCapturableUrl(tabUrl))) {
             throw new Error(
               "Open a Google Meet, Microsoft Teams Web, or web meeting tab before recording."
             );
           }
 
-          const platform = detectPlatformFromUrl(activeTab?.url);
+          const platform = detectPlatformFromUrl(tabUrl, activeTab?.title);
           const meetingTitle = (
             message.payload?.meetingTitle ||
             activeTab?.title ||

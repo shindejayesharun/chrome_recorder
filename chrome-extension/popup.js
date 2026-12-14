@@ -289,11 +289,65 @@ async function openDashboard() {
   }
 }
 
-async function refreshContext() {
-  const resp = await chrome.runtime.sendMessage({ type: "GET_POPUP_CONTEXT" });
-  if (resp && resp.ok) {
-    renderState(resp.state, resp.activeTab);
+function detectPlatformFallback(url, title = "") {
+  if (url) {
+    try {
+      const host = new URL(url).hostname.toLowerCase();
+      if (host.includes("meet.google.com")) return "google_meet";
+      if (
+        host.includes("teams.microsoft.com") ||
+        host.includes("teams.live.com") ||
+        host.includes("teams.cloud.microsoft") ||
+        host.includes("teams.microsoft.us") ||
+        host.endsWith(".teams.microsoft")
+      ) {
+        return "microsoft_teams";
+      }
+      if (host.includes("zoom.us")) return "zoom_web";
+    } catch {
+      // Fall through to title check
+    }
   }
+  const lower = (title || "").toLowerCase();
+  if (lower.includes("microsoft teams")) return "microsoft_teams";
+  if (lower.includes("google meet")) return "google_meet";
+  return "other";
+}
+
+async function getActiveTabFallback() {
+  try {
+    let [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (!tab) {
+      [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    }
+    if (!tab) return null;
+    const url = tab.url || tab.pendingUrl || "";
+    return {
+      id: tab.id,
+      title: tab.title || "Meeting Recording",
+      url,
+      platform: detectPlatformFallback(url, tab.title),
+      capturable: url.startsWith("http://") || url.startsWith("https://"),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function refreshContext() {
+  try {
+    const resp = await chrome.runtime.sendMessage({ type: "GET_POPUP_CONTEXT" });
+    if (resp && resp.ok) {
+      const activeTab = resp.activeTab || (await getActiveTabFallback());
+      renderState(resp.state || {}, activeTab);
+      return;
+    }
+  } catch {
+    // Background worker may be restarting; fall back to direct tab query
+  }
+  const fallbackTab = await getActiveTabFallback();
+  const stored = await chrome.storage.session.get("recorderState").catch(() => ({}));
+  renderState(stored.recorderState || {}, fallbackTab);
 }
 
 els.audioModeSelect.addEventListener("change", () => {
@@ -412,6 +466,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
 (async () => {
   await loadSavedPreferences();
   await Promise.all([
+    refreshContext(),
     checkBackendHealth(),
     checkMicrophonePermission(),
     checkDriveStatus(),
